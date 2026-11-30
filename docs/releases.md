@@ -6,7 +6,7 @@ the versions in TOML, Python, the RPM spec, the Debian changelog, and AppStream.
 partial release is not published. Status: [Release workflow](https://github.com/Grek-Off/tailtray/actions/workflows/release.yml);
 downloads: [Releases](https://github.com/Grek-Off/tailtray/releases).
 
-Verified release: [v0.1.6](https://github.com/Grek-Off/tailtray/releases/tag/v0.1.6),
+Previous verified release: [v0.1.6](https://github.com/Grek-Off/tailtray/releases/tag/v0.1.6),
 commit `3e310bb02a851a5f769672ea4e0571e48f8ba6d9`,
 [production pipeline](https://github.com/Grek-Off/tailtray/actions/runs/38045667801):
 23 jobs SUCCESS. A separate tokenless check confirmed 11 immutable assets,
@@ -16,7 +16,7 @@ commit `3e310bb02a851a5f769672ea4e0571e48f8ba6d9`,
 | --- | --- | --- |
 | Fedora 43 | `.fc43.noarch.rpm`, `.fc43.src.rpm` | native build, installed Qt/GTK runtime, DNF |
 | Fedora 44 | `.fc44.noarch.rpm`, `.fc44.src.rpm` | native build, installed Qt/GTK runtime, DNF |
-| Fedora 45 | `.fc45.noarch.rpm`, `.fc45.src.rpm` | CI target: native build, installed Qt/GTK runtime, DNF (pass pending) |
+| Fedora 45 (from v0.1.7) | `.fc45.noarch.rpm`, `.fc45.src.rpm` | native build, installed Qt/GTK runtime, DNF |
 | Debian 13 | `-1+debian13_all.deb` | native build, installed Qt/GTK runtime, APT |
 | Ubuntu 26.04 | `-1+ubuntu26.04_all.deb` | native build, installed Qt/GTK runtime, APT |
 
@@ -31,7 +31,7 @@ The release also includes the reproducible source archive `tailtray-X.Y.Z.tar.gz
 `SHA256SUMS`, the `SHA256SUMS.asc` signature and the public key.
 `tailtray-repository-X.Y.Z.tar.gz` contains the signed history of immutable payloads.
 The source archive exactly matches `git archive` of the release commit, compressed
-with `gzip -n`. All eleven assets live in the GitHub Release, not only in temporary
+with `gzip -n`. All thirteen assets live in the GitHub Release, not only in temporary
 workflow artifacts.
 
 ## Automated Tests and Publishing
@@ -97,7 +97,8 @@ sudo apt-get upgrade
 ```
 
 The former `https://tailtray-657378.gitlab.io` is preserved. Already installed clients
-are not switched silently. To switch voluntarily, back up your TailTray repository
+are not switched silently. That legacy channel provides Fedora 43/44; Fedora 45
+starts with v0.1.7 in the GitHub channel. To switch voluntarily, back up your TailTray repository
 file, then use `sudoedit` to edit only the original TailTray configuration file:
 
 - Fedora: `/etc/yum.repos.d/tailtray.repo`; in `baseurl` and `gpgkey`, replace
