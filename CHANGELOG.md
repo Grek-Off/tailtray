@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.7 — 2026-11-30
+
+- Add native Fedora 45 RPM/SRPM packages and a signed DNF repository, including
+  installation, Qt/GTK runtime and anonymous package-manager checks in CI.
+- Accept Fedora 45 in the repository installer and retain Fedora 43/44 support.
+- Preserve the original asset matrix for older releases and all signed package
+  history when publishing the expanded release matrix.
+
 ## 0.1.6 — 2026-10-10
 
 - Public GitHub project with preserved Git history and version tags, MIT license,

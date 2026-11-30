@@ -111,7 +111,7 @@ packaging and ephemeral-signing rehearsal checks pass can the protected
 `release` environment expose the existing signing key. Signed package inputs
 and repository outputs are separate immutable workflow artifacts.
 
-The draft stays unpublished until native APT/DNF checks pass on all four target
+The draft stays unpublished until native APT/DNF checks pass on all five target
 distributions, Pages deployment succeeds and anonymous HTTPS consumers obtain
 the exact tagged version. Finalization rechecks the tagged Git commit, source
 archive, complete asset set, hashes and signed repository history. GitHub

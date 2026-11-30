@@ -85,6 +85,10 @@ If several profiles already exist, set up the key again in the intended network.
 
 ## Installing on Fedora
 
+Native RPM packages are supported and CI-verified on Fedora 43 and Fedora 44;
+Fedora 45 is included as a native package build and installation target (a
+passing F45 run is not established by this change).
+
 First install the official Tailscale package from its repository. Then run:
 
 ```fish

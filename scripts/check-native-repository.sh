@@ -6,7 +6,7 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/install-lib.sh"
 : "${TARGET_DISTRO:?Missing repository test target}"
 case "$TARGET_DISTRO" in
-    fedora43|fedora44|debian13|ubuntu26.04) ;;
+    fedora43|fedora44|fedora45|debian13|ubuntu26.04) ;;
     *) echo "Unsupported repository test target" >&2; exit 2 ;;
 esac
 repository_url=${TAILTRAY_NATIVE_REPOSITORY_URL:-}
@@ -53,7 +53,7 @@ else
     key_path=$repo_root/repository-key.asc
 fi
 case "$TARGET_DISTRO" in
-    fedora43|fedora44)
+    fedora43|fedora44|fedora45)
         target=${TARGET_DISTRO#fedora}
         printf '[tailtray]\nname=TailTray CI\nbaseurl=%s/rpm/fedora/%s/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file://%s\n' \
             "$repo_base" "$target" "$key_path" > "$work_dir/tailtray.repo"

@@ -64,6 +64,7 @@ if sign-in does not persist.
 | Distribution | Package | CI verification |
 | --- | --- | --- |
 | Fedora 43 / 44 | `noarch` RPM and source RPM | Native build, installation, Qt/GTK runtime and DNF |
+| Fedora 45 | `noarch` RPM and source RPM | CI target for native build, installation, Qt/GTK runtime and DNF |
 | Debian 13 | `all` DEB | Native build, installation, Qt/GTK runtime and APT |
 | Ubuntu 26.04 | `all` DEB | Native build, installation, Qt/GTK runtime and APT |
 

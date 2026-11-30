@@ -78,8 +78,8 @@ class GitHubCITests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_native_targets_and_shared_strict_checks_are_complete(self):
-        expected = {"rpm": {"fedora43", "fedora44"}, "deb": {"debian13", "ubuntu26.04"},
-                    "repository-rehearsal": {"fedora43", "fedora44", "debian13", "ubuntu26.04"}}
+        expected = {"rpm": {"fedora43", "fedora44", "fedora45"}, "deb": {"debian13", "ubuntu26.04"},
+                    "repository-rehearsal": {"fedora43", "fedora44", "fedora45", "debian13", "ubuntu26.04"}}
         for name, targets in expected.items():
             self.assertEqual({item["target"] for item in self.jobs[name]["strategy"]["matrix"]["include"]}, targets)
         verify = "\n".join(step.get("run", "") for step in self.jobs["verify"]["steps"])

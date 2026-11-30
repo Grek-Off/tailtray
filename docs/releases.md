@@ -16,6 +16,7 @@ commit `3e310bb02a851a5f769672ea4e0571e48f8ba6d9`,
 | --- | --- | --- |
 | Fedora 43 | `.fc43.noarch.rpm`, `.fc43.src.rpm` | native build, installed Qt/GTK runtime, DNF |
 | Fedora 44 | `.fc44.noarch.rpm`, `.fc44.src.rpm` | native build, installed Qt/GTK runtime, DNF |
+| Fedora 45 | `.fc45.noarch.rpm`, `.fc45.src.rpm` | CI target: native build, installed Qt/GTK runtime, DNF (pass pending) |
 | Debian 13 | `-1+debian13_all.deb` | native build, installed Qt/GTK runtime, APT |
 | Ubuntu 26.04 | `-1+ubuntu26.04_all.deb` | native build, installed Qt/GTK runtime, APT |
 
@@ -44,9 +45,9 @@ The following run on main/PR and in the reusable release CI:
   not a promise that 100% of scenarios are tested.
 - Installation of each RPM/DEB in its native image. Runtime tests import
   `/usr/lib/tailtray`, not the checkout. Release tooling tests run once.
-- A release rehearsal that signs copies of seven artifacts with a one-time key
+- A release rehearsal that signs copies of nine artifacts with a one-time key
   in tmpfs, builds real APT/RPM indexes, verifies history restoration and exercises
-  four native consumers.
+  five native consumers.
 
 In CI, any skip is an error. The test deadline is 60s, the suite deadline is 180s,
 and the address-space limit is 2 GiB. Pagination and downloads are bounded; repeating a
@@ -57,8 +58,8 @@ native dependencies may have skips:
 env PYTHONPATH=src .venv/bin/python -m pytest
 ```
 
-Production release: read-only CI → protected signing/draft → four checks of the
-real signed repository → Pages → four anonymous HTTPS APT/DNF consumers → final
+Production release: read-only CI → protected signing/draft → five checks of the
+real signed repository → Pages → five anonymous HTTPS APT/DNF consumers → final
 assets/history check → Release.
 The key is unavailable to PR CI and is not used in the rehearsal. Actions uses the
 short-lived `github.token`, not a local PAT. Actions are pinned to full SHAs;

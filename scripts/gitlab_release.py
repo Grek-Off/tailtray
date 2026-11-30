@@ -20,17 +20,24 @@ MAX_DOWNLOAD = 128 * 1024 * 1024
 FINGERPRINT = re.compile(r"[0-9A-Fa-f]{40}\Z")
 
 
+def rpm_targets(version):
+    if not VERSION.fullmatch("v" + version):
+        raise ValueError("Require a stable release version")
+    # Preserve the exact asset closure of releases preceding Fedora 45 support.
+    return (43, 44, 45) if tuple(map(int, version.split("."))) >= (0, 1, 7) else (43, 44)
+
+
 def artifact_names(version):
     return [f"tailtray-{version}.tar.gz", *[
         f"tailtray-{version}-1.fc{target}.{arch}.rpm"
-        for target in (43, 44) for arch in ("noarch", "src")
+        for target in rpm_targets(version) for arch in ("noarch", "src")
     ], *[f"tailtray_{version}-1+{target}_all.deb" for target in ("debian13", "ubuntu26.04")]]
 
 
 def artifacts(directory, version):
     paths = [directory / name for name in artifact_names(version)]
     if any(not path.is_file() or path.is_symlink() for path in paths):
-        raise ValueError("Incomplete release matrix: require Fedora 43/44, Debian 13, Ubuntu 26.04 and source")
+        raise ValueError("Incomplete release matrix: require every native RPM/SRPM, DEB and source archive")
     expected = {path.name for path in paths}
     candidates = {p.name for p in directory.iterdir() if p.name.startswith(
         (f"tailtray-{version}-", f"tailtray_{version}-", f"tailtray-{version}.tar")
@@ -138,8 +145,9 @@ def publish(client, directory, tag, commit):
     # immutable files directly; do not invent renamed download aliases.
     links = [{"name": p.name, "url": client.upload("tailtray", tag, p),
               "link_type": "package"} for p in paths]
+    fedora = "/".join(map(str, rpm_targets(version)))
     description = (
-        "Native Tailscale tray controller. Fedora 43/44 (RPM + source RPM), "
+        f"Native Tailscale tray controller. Fedora {fedora} (RPM + source RPM), "
         "Debian 13 and Ubuntu 26.04 (DEB), source .tar.gz and signed SHA256SUMS. "
         "Install official Tailscale first. Packages never restart the VPN or change its preferences. "
         f"Commit: `{commit}`. See docs/releases.md for signed dnf/apt repositories."

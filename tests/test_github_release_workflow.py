@@ -15,6 +15,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         cls.text = (ROOT / ".github/workflows/release.yml").read_text()
         cls.workflow = yaml.load(cls.text, Loader=yaml.BaseLoader)
         cls.jobs = cls.workflow["jobs"]
+        cls.ci_workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
 
     def test_only_trusted_tags_can_reach_protected_signing(self):
         self.assertEqual(self.workflow["on"], {"push": {"tags": ["v*.*.*"]}})
@@ -39,7 +40,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertEqual(self.jobs[name]["needs"], previous)
         for name in ("repository", "anonymous-consumer"):
             self.assertEqual({x["target"] for x in self.jobs[name]["strategy"]["matrix"]["include"]},
-                             {"fedora43", "fedora44", "debian13", "ubuntu26.04"})
+                             {"fedora43", "fedora44", "fedora45", "debian13", "ubuntu26.04"})
+            self.assertEqual({x["image"] for x in self.jobs[name]["strategy"]["matrix"]["include"] if x["target"] == "fedora45"},
+                             {"fedora:45"})
             self.assertTrue(any("scripts/check-native-repository.sh" in s.get("run", "")
                                 for s in self.jobs[name]["steps"]))
         self.assertEqual(self.jobs["anonymous-consumer"]["env"]["TAILTRAY_NATIVE_REPOSITORY_URL"],
@@ -50,6 +53,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("--release-directory dist", final)
         downloaded = {s.get("with", {}).get("name") for s in self.jobs["finalize"]["steps"]}
         self.assertTrue({"production-repository", "production-release"} <= downloaded)
+
+    def test_ci_build_and_rehearsal_consumers_include_fedora45(self):
+        for name in ("rpm", "repository-rehearsal"):
+            include = self.ci_workflow["jobs"][name]["strategy"]["matrix"]["include"]
+            fedora = {x["target"]: x["image"] for x in include if x["target"].startswith("fedora")}
+            self.assertEqual(fedora, {"fedora43": "fedora:43", "fedora44": "fedora:44", "fedora45": "fedora:45"})
 
     def test_actions_are_pinned_and_shells_parse(self):
         for job in self.jobs.values():

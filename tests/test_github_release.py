@@ -81,6 +81,28 @@ class MemoryGitHub:
 
 
 class GitHubReleaseTests(unittest.TestCase):
+    def test_fedora45_matrix_starts_at_017_and_legacy_assets_stay_verifiable(self):
+        for version, count, has45 in (("0.1.5", 7, False), ("0.1.6", 7, False),
+                                       ("0.1.7", 9, True), ("0.1.10", 9, True), ("1.0.0", 9, True)):
+            with self.subTest(version=version):
+                names = release.artifact_names(version)
+                self.assertEqual(len(names), count)
+                self.assertEqual(any(".fc45." in name for name in names), has45)
+                with tempfile.TemporaryDirectory() as temporary:
+                    directory = Path(temporary)
+                    for name in names:
+                        (directory / name).write_bytes(b"package")
+                        self.assertTrue(release._manifest_path_for_artifact(version, name))
+                    self.assertEqual(len(release.artifacts(directory, version)), count)
+                    if has45:
+                        for arch in ("noarch", "src"):
+                            path = directory / f"tailtray-{version}-1.fc45.{arch}.rpm"
+                            path.unlink()
+                            with self.assertRaisesRegex(ValueError, "Incomplete release matrix"):
+                                release.artifacts(directory, version)
+                            path.write_bytes(b"package")
+        self.assertIn("Fedora 43/44/45", release.release_body("v0.1.7", "a" * 40))
+
     def test_release_notes_pin_docs_and_source_and_state_actual_distribution_support(self):
         body = release.release_body("v0.1.6", "a" * 40)
         self.assertIn("blob/v0.1.6/CHANGELOG.md", body)

@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ ${CI:-} == true ]] || { echo "Run only in disposable CI images" >&2; exit 2; }
 case "${TARGET_DISTRO:-}" in
-    fedora43|fedora44)
+    fedora43|fedora44|fedora45)
         dnf install -y --setopt=install_weak_deps=False python3-pip plasma-integration dbus-daemon dbus-tools \
             xorg-x11-server-Xvfb xorg-x11-xauth util-linux
         ;;
