@@ -12,10 +12,10 @@ fingerprint=D432326D1167240864F8345763FA04F99681DA62
 # shellcheck disable=SC1091
 . /etc/os-release
 case "$ID:${VERSION_ID:-}" in
-    fedora:43|fedora:44) mode=rpm ;;
+    fedora:43|fedora:44|fedora:45) mode=rpm ;;
     debian:13) mode=apt; suite=trixie ;;
     ubuntu:26.04) mode=apt; suite=resolute ;;
-    *) echo "Supported: Fedora 43/44, Debian 13, Ubuntu 26.04" >&2; exit 2 ;;
+    *) echo "Supported: Fedora 43/44/45, Debian 13, Ubuntu 26.04" >&2; exit 2 ;;
 esac
 work_dir=$(mktemp -d)
 trap 'rm -rf -- "$work_dir"' EXIT

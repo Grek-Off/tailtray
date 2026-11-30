@@ -26,6 +26,7 @@ class PackagingTests(unittest.TestCase):
         return {
             ("fedora", "43"): "fedora43",
             ("fedora", "44"): "fedora44",
+            ("fedora", "45"): "fedora45",
             ("debian", "13"): "debian13",
             ("ubuntu", "26.04"): "ubuntu26.04",
         }.get((os_release.get("ID"), os_release.get("VERSION_ID")))
@@ -63,7 +64,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_target_boundary_rejects_fake_cross_build_before_dist_creation(self):
         host_target = self._host_target()
-        if host_target not in {"fedora43", "fedora44"}:
+        if host_target not in {"fedora43", "fedora44", "fedora45"}:
             self.skipTest("host is not a supported Fedora packaging host")
         other_target = "fedora43" if host_target == "fedora44" else "fedora44"
         before = self._dist_snapshot()
@@ -79,7 +80,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_fake_rpmbuild_receives_target_macro_and_preserves_package_version(self):
         host_target = self._host_target()
-        if host_target not in {"fedora43", "fedora44"}:
+        if host_target not in {"fedora43", "fedora44", "fedora45"}:
             self.skipTest("host is not a supported Fedora packaging host")
         version = tomllib.loads((PROJECT_DIR / "pyproject.toml").read_text())["project"]["version"]
         with tempfile.TemporaryDirectory() as temp_dir:

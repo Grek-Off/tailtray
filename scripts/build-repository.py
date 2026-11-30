@@ -20,7 +20,7 @@ from typing import NoReturn
 
 
 NAME = "tailtray"
-RPM_TARGETS = {"43": "fc43", "44": "fc44"}
+RPM_TARGETS = {"43": "fc43", "44": "fc44", "45": "fc45"}
 DEB_TARGETS = {"debian13": "trixie", "ubuntu26.04": "resolute"}
 EXPECTED_FINGERPRINT = re.compile(r"^[0-9A-Fa-f]{40}$")
 
@@ -100,7 +100,7 @@ def parse_version(artifacts: Path) -> tuple[str, dict[str, Path]]:
             details.append(f"missing: {missing}")
         if extra:
             details.append(f"unexpected: {extra}")
-        fail("artifacts must be the exact 7-file matrix (" + "; ".join(details) + ")")
+        fail(f"artifacts must be the exact {len(expected)}-file matrix (" + "; ".join(details) + ")")
     return version, {entry.name: entry for entry in entries}
 
 
@@ -204,7 +204,7 @@ def immutable_manifest_path(relative: PurePosixPath) -> bool:
         value.startswith("downloads/source/")
         and (value.endswith(".tar.gz") or value.endswith(".src.rpm"))
     ) or (
-        re.fullmatch(r"rpm/fedora/(43|44)/Packages/[^/]+\.noarch\.rpm", value) is not None
+        re.fullmatch(r"rpm/fedora/(43|44|45)/Packages/[^/]+\.noarch\.rpm", value) is not None
     ) or (
         re.fullmatch(r"apt/pool/main/t/tailtray/[^/]+\.deb", value) is not None
     )
@@ -434,7 +434,7 @@ def build(args: argparse.Namespace) -> None:
         stage.chmod(0o755)
         (stage / "index.html").write_text(
             '<!doctype html><html lang="en"><meta charset="utf-8"><title>TailTray packages</title>'
-            '<h1>TailTray signed package repository</h1><p>Fedora 43/44, Debian 13, Ubuntu 26.04.</p>'
+            '<h1>TailTray signed package repository</h1><p>Fedora 43/44/45, Debian 13, Ubuntu 26.04.</p>'
             '<p><a href="repository-key.asc">Signing key</a> · <a href="SHA256SUMS">SHA256SUMS</a> · '
             '<a href="SHA256SUMS.asc">Signature</a></p><ul>'
             + ''.join(f'<li><a href="{name}">{name}</a></li>' for name in sorted(manifest))

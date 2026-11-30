@@ -1,3 +1,10 @@
+tailtray (0.1.7-1) unstable; urgency=low
+
+  * Add Fedora 45 to native builds and signed repository consumers.
+  * Preserve historical release assets and package signatures.
+
+ -- Vladimir Grekov <grekov.vs@gmail.com>  Mon, 30 Nov 2026 13:00:00 +0300
+
 tailtray (0.1.6-1) unstable; urgency=low
 
   * Publish source, native packages and signed update repositories on GitHub.

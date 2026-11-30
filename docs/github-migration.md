@@ -88,7 +88,7 @@ from every process running as the same desktop user.
    consumers are proven. Do not silently redirect installed clients or delete
    old releases. A workflow file or local PASS is not proof of a live release.
 
-The current GitHub release is `v0.1.6`, source commit
+The verified migration release is `v0.1.6`, source commit
 `3e310bb02a851a5f769672ea4e0571e48f8ba6d9`. Signed updates are available anonymously
 at `https://grek-off.github.io/tailtray`. GitLab `v0.1.5` remains available for
 existing clients. Installation and opt-in switching are in [releases.md](releases.md).
@@ -111,7 +111,7 @@ packaging and ephemeral-signing rehearsal checks pass can the protected
 `release` environment expose the existing signing key. Signed package inputs
 and repository outputs are separate immutable workflow artifacts.
 
-The draft stays unpublished until native APT/DNF checks pass on all four target
+The draft stays unpublished until native APT/DNF checks pass on all five target
 distributions, Pages deployment succeeds and anonymous HTTPS consumers obtain
 the exact tagged version. Finalization rechecks the tagged Git commit, source
 archive, complete asset set, hashes and signed repository history. GitHub

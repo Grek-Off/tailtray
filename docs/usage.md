@@ -85,6 +85,10 @@ If several profiles already exist, set up the key again in the intended network.
 
 ## Installing on Fedora
 
+Native RPM targets are Fedora 43, 44 and 45 (Fedora 45 starts with v0.1.7).
+Release gates require native builds, installed Qt/GTK runtime tests and signed
+DNF repository checks on every target.
+
 First install the official Tailscale package from its repository. Then run:
 
 ```fish

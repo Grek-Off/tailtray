@@ -3,7 +3,7 @@
 set -euo pipefail
 : "${TARGET_DISTRO:?Missing native build target}"
 case "${1:-}:$TARGET_DISTRO" in
-    rpm:fedora43|rpm:fedora44)
+    rpm:fedora43|rpm:fedora44|rpm:fedora45)
         curl --fail --silent --show-error --location https://pkgs.tailscale.com/stable/fedora/tailscale.repo \
             --output /etc/yum.repos.d/tailscale.repo
         # Build artifacts are unsigned here. Only this local pre-signing

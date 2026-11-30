@@ -29,10 +29,17 @@ MAX_REPOSITORY_BYTES = 512 * 1024 * 1024
 EXPECTED_ASSET_NAMES = ("SHA256SUMS", "SHA256SUMS.asc", "repository-key.asc")
 
 
+def rpm_targets(version: str) -> tuple[int, ...]:
+    if not VERSION.fullmatch("v" + version):
+        raise ValueError("Require a stable release version")
+    # Released archives are immutable: Fedora 45 first ships in 0.1.7.
+    return (43, 44, 45) if tuple(map(int, version.split("."))) >= (0, 1, 7) else (43, 44)
+
+
 def artifact_names(version: str) -> list[str]:
     return [f"tailtray-{version}.tar.gz", *[
         f"tailtray-{version}-1.fc{target}.{arch}.rpm"
-        for target in (43, 44) for arch in ("noarch", "src")
+        for target in rpm_targets(version) for arch in ("noarch", "src")
     ], *[f"tailtray_{version}-1+{target}_all.deb" for target in ("debian13", "ubuntu26.04")]]
 
 
@@ -41,7 +48,7 @@ def artifacts(directory: Path, version: str) -> list[Path]:
         raise ValueError("release directory must be a directory")
     paths = [directory / name for name in artifact_names(version)]
     if any(not path.is_file() or path.is_symlink() for path in paths):
-        raise ValueError("Incomplete release matrix: require Fedora 43/44, Debian 13, Ubuntu 26.04 and source")
+        raise ValueError("Incomplete release matrix: require every native RPM/SRPM, DEB and source archive")
     expected = {path.name for path in paths}
     candidates = {p.name for p in directory.iterdir() if p.name.startswith(
         (f"tailtray-{version}-", f"tailtray_{version}-", f"tailtray-{version}.tar")
@@ -371,7 +378,8 @@ def _uploaded_asset(asset: dict) -> bool:
 def _manifest_path_for_artifact(version: str, name: str) -> str:
     if name == f"tailtray-{version}.tar.gz":
         return f"downloads/source/{name}"
-    match = re.fullmatch(rf"tailtray-{re.escape(version)}-1\.fc(43|44)\.(noarch|src)\.rpm", name)
+    targets = "|".join(map(str, rpm_targets(version)))
+    match = re.fullmatch(rf"tailtray-{re.escape(version)}-1\.fc({targets})\.(noarch|src)\.rpm", name)
     if match:
         return f"rpm/fedora/{match.group(1)}/Packages/{name}" if match.group(2) == "noarch" else f"downloads/source/{name}"
     if re.fullmatch(rf"tailtray_{re.escape(version)}-1\+(debian13|ubuntu26\.04)_all\.deb", name):
@@ -473,8 +481,9 @@ def release_body(tag: str, commit: str) -> str:
     if not VERSION.fullmatch(tag) or not SHA.fullmatch(commit):
         raise ValueError("Release notes require a stable tag and full source commit")
     base = "https://github.com/Grek-Off/tailtray"
+    fedora = "/".join(map(str, rpm_targets(tag[1:])))
     return ("Unofficial native Linux controller for the official Tailscale daemon.\n\n"
-            "- Fedora 43/44: signed noarch RPM and source RPM.\n"
+            f"- Fedora {fedora}: signed noarch RPM and source RPM.\n"
             "- Debian 13 / Ubuntu 26.04: all-architecture DEB.\n"
             "- Reproducible source `.tar.gz`, signed checksums and repository history.\n\n"
             f"[Changes]({base}/blob/{tag}/CHANGELOG.md) · "

@@ -71,15 +71,15 @@ def sha256(path: Path) -> str:
 def matrix(artifacts: Path, version: str) -> list[Path]:
     names = [
         f"tailtray-{version}.tar.gz",
-        *(f"tailtray-{version}-1.fc{target}.{kind}.rpm" for target in (43, 44) for kind in ("noarch", "src")),
+        *(f"tailtray-{version}-1.fc{target}.{kind}.rpm" for target in (43, 44, 45) for kind in ("noarch", "src")),
         *(f"tailtray_{version}-1+{target}_all.deb" for target in ("debian13", "ubuntu26.04")),
     ]
     paths = [artifacts / name for name in names]
     if any(not path.is_file() or path.is_symlink() for path in paths):
-        raise RuntimeError("artifacts must contain the exact 7-file Fedora 43/44, Debian 13, Ubuntu 26.04 matrix")
+        raise RuntimeError("artifacts must contain the exact 9-file Fedora 43/44/45, Debian 13, Ubuntu 26.04 matrix")
     actual = {path.name for path in artifacts.iterdir()}
     if actual != set(names):
-        raise RuntimeError("artifacts must contain exactly the 7 release matrix files")
+        raise RuntimeError("artifacts must contain exactly the 9 release matrix files")
     return paths
 
 
@@ -250,7 +250,7 @@ def run_harness(args: argparse.Namespace) -> int:
                  "--public-key", str(copied / "repository-key.asc"), "--fingerprint", fingerprint,
                  "--previous", str(workspace / "previous")], env=env)
             manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-            if version not in manifest["versions"] or len(manifest["files"]) < 7:
+            if version not in manifest["versions"] or len(manifest["files"]) < 9:
                 raise RuntimeError("rebuilt repository lost the release matrix or source archive")
             for relative, metadata in manifest["files"].items():
                 path = output / relative

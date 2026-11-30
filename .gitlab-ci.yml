@@ -64,6 +64,8 @@ rpm:
         BUILD_IMAGE: fedora:43
       - TARGET_DISTRO: fedora44
         BUILD_IMAGE: fedora:44
+      - TARGET_DISTRO: fedora45
+        BUILD_IMAGE: fedora:45
   image: $BUILD_IMAGE
   needs: [source]
   before_script:
@@ -129,6 +131,8 @@ repository-rehearsal:
         BUILD_IMAGE: fedora:43
       - TARGET_DISTRO: fedora44
         BUILD_IMAGE: fedora:44
+      - TARGET_DISTRO: fedora45
+        BUILD_IMAGE: fedora:45
       - TARGET_DISTRO: debian13
         BUILD_IMAGE: debian:trixie-slim
       - TARGET_DISTRO: ubuntu26.04
@@ -164,6 +168,8 @@ repository-check:
         BUILD_IMAGE: fedora:43
       - TARGET_DISTRO: fedora44
         BUILD_IMAGE: fedora:44
+      - TARGET_DISTRO: fedora45
+        BUILD_IMAGE: fedora:45
       - TARGET_DISTRO: debian13
         BUILD_IMAGE: debian:trixie-slim
       - TARGET_DISTRO: ubuntu26.04
@@ -200,6 +206,8 @@ repository-live-check:
         BUILD_IMAGE: fedora:43
       - TARGET_DISTRO: fedora44
         BUILD_IMAGE: fedora:44
+      - TARGET_DISTRO: fedora45
+        BUILD_IMAGE: fedora:45
       - TARGET_DISTRO: debian13
         BUILD_IMAGE: debian:trixie-slim
       - TARGET_DISTRO: ubuntu26.04

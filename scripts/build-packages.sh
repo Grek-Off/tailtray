@@ -41,6 +41,7 @@ detect_target_distro() {
     case "$distro_id:$distro_version" in
         fedora:43) echo fedora43 ;;
         fedora:44) echo fedora44 ;;
+        fedora:45) echo fedora45 ;;
         debian:13) echo debian13 ;;
         ubuntu:26.04) echo ubuntu26.04 ;;
         *)
@@ -59,7 +60,7 @@ validate_target() {
         target=$(detect_target_distro) || exit 2
     fi
     case "$mode:$target" in
-        rpm:fedora43|rpm:fedora44|deb:debian13|deb:ubuntu26.04) ;;
+        rpm:fedora43|rpm:fedora44|rpm:fedora45|deb:debian13|deb:ubuntu26.04) ;;
         *)
             echo "Unsupported TARGET_DISTRO '$target' for build mode '$mode'" >&2
             exit 2

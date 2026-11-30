@@ -31,6 +31,8 @@ class RepositoryTests(unittest.TestCase):
             f"tailtray-{version}-1.fc43.src.rpm",
             f"tailtray-{version}-1.fc44.noarch.rpm",
             f"tailtray-{version}-1.fc44.src.rpm",
+            f"tailtray-{version}-1.fc45.noarch.rpm",
+            f"tailtray-{version}-1.fc45.src.rpm",
             f"tailtray_{version}-1+debian13_all.deb",
             f"tailtray_{version}-1+ubuntu26.04_all.deb",
         ]
@@ -44,7 +46,19 @@ class RepositoryTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("exact 7-file matrix", result.stderr)
+            self.assertIn("exact 9-file matrix", result.stderr)
+
+    def test_current_release_requires_both_fedora45_packages(self):
+        names = self.matrix("0.1.7")
+        complete = self.make_artifacts(names)
+        version, artifacts = repository.parse_version(complete)
+        self.assertEqual(version, "0.1.7")
+        self.assertEqual(set(artifacts), set(names))
+        for arch in ("noarch", "src"):
+            with self.subTest(arch=arch):
+                missing = self.make_artifacts([name for name in names if name != f"tailtray-0.1.7-1.fc45.{arch}.rpm"])
+                with self.assertRaisesRegex(repository.RepositoryError, rf"missing:.*fc45\.{arch}"):
+                    repository.parse_version(missing)
 
     def test_safe_relative_rejects_traversal_absolute_and_windows_paths(self):
         for value in ("../escape", "/absolute", "a/../../escape", r"a\b", "a//b"):
@@ -90,6 +104,8 @@ class RepositoryTests(unittest.TestCase):
     def test_generated_metadata_is_not_an_immutable_manifest_path(self):
         self.assertTrue(repository.immutable_manifest_path(repository.safe_relative("downloads/source/tailtray-1.0.0.tar.gz")))
         self.assertTrue(repository.immutable_manifest_path(repository.safe_relative("rpm/fedora/44/Packages/tailtray-1.0.0-1.fc44.noarch.rpm")))
+        self.assertTrue(repository.immutable_manifest_path(repository.safe_relative("rpm/fedora/45/Packages/tailtray-0.1.7-1.fc45.noarch.rpm")))
+        self.assertFalse(repository.immutable_manifest_path(repository.safe_relative("rpm/fedora/45/repodata/repomd.xml")))
         self.assertFalse(repository.immutable_manifest_path(repository.safe_relative("rpm/fedora/44/repodata/repomd.xml")))
         self.assertFalse(repository.immutable_manifest_path(repository.safe_relative("apt/dists/trixie/Release")))
 

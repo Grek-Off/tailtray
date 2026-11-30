@@ -41,6 +41,20 @@ class MemoryGitLab(release.GitLab):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_fedora45_matrix_starts_at_017_without_changing_old_releases(self):
+        for version, count in (("0.1.6", 7), ("0.1.7", 9), ("0.1.10", 9)):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                names = release.artifact_names(version)
+                self.assertEqual(len(names), count)
+                for name in names:
+                    (directory / name).write_bytes(b"package")
+                self.assertEqual(len(release.artifacts(directory, version)), count)
+                if version != "0.1.6":
+                    (directory / f"tailtray-{version}-1.fc45.noarch.rpm").unlink()
+                    with self.assertRaisesRegex(ValueError, "Incomplete release matrix"):
+                        release.artifacts(directory, version)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

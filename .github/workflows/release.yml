@@ -91,6 +91,8 @@ jobs:
             image: fedora:43
           - target: fedora44
             image: fedora:44
+          - target: fedora45
+            image: fedora:45
           - target: debian13
             image: debian:trixie-slim
           - target: ubuntu26.04
@@ -147,6 +149,8 @@ jobs:
             image: fedora:43
           - target: fedora44
             image: fedora:44
+          - target: fedora45
+            image: fedora:45
           - target: debian13
             image: debian:trixie-slim
           - target: ubuntu26.04
