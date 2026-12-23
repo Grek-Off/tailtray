@@ -152,16 +152,18 @@ class Snapshot:
         """Resolve a preference to a stable ID, never save a reusable IP."""
         if target == "auto:any":
             return target
-        if target:
-            return next((node.id for node in self.exit_nodes if target in (node.target, node.id)), "")
-        return self.exit_node_id
+        if not target:
+            return self.exit_node_id if target is None else ""
+        for node in self.exit_nodes:
+            if target in (node.target, node.id):
+                return node.id
+        by_name = [node.id for node in self.exit_nodes if node.name == target]
+        return by_name[0] if len(by_name) == 1 else ""
 
-    def resume_exit(self, settings: Mapping[str, Any]) -> tuple[str, str] | None:
+    def resume_exit(self, choice: str) -> tuple[str, str] | None:
         """Offer only a choice still available in this exact local profile."""
-        if not self.profile_id or self.configured_exit_node != "" or self.exit_node_id:
+        if not choice or not self.profile_id or self.configured_exit_node != "" or self.exit_node_id:
             return None
-        history = settings.get("last_exit_nodes")
-        choice = history.get(self.profile_id) if isinstance(history, Mapping) else None
         if choice == "auto:any":
             return "Automatic", choice
         return next(((node.name, node.target) for node in self.exit_nodes
@@ -608,7 +610,7 @@ class TailscaleCLI:
         check_tunnel_tls()
         verify_exit()
 
-    def snapshot(self) -> Snapshot:
+    def snapshot(self, *, fresh_metadata: bool = False) -> Snapshot:
         try:
             status_payload = self._status()
             context = self._status_context(status_payload)
@@ -625,7 +627,7 @@ class TailscaleCLI:
             control_error = ""
             control_error_kind = ""
             profile_cache_fresh = (
-                profile_cache
+                not fresh_metadata and profile_cache
                 and now - profile_cache[0] < self._metadata_ttl
                 and profile_cache[2] == context
             )
@@ -643,7 +645,7 @@ class TailscaleCLI:
                     pass
 
             preference_cache_fresh = (
-                preference_cache
+                not fresh_metadata and preference_cache
                 and now - preference_cache[0] < self._metadata_ttl
                 and preference_cache[2] == pref_context
             )
@@ -731,6 +733,16 @@ class TailscaleCLI:
         restart_service()
         self.wait_for_daemon()
         self.connect()
+
+    def resume_exit_node(self, profile_id: str, choice: str, target: str) -> None:
+        # A profile or a stopped preference can change outside the tray with
+        # no change to status. Never write a shortcut from cached metadata.
+        actual = self.snapshot(fresh_metadata=True)
+        resume = actual.resume_exit(choice)
+        if actual.profile_id != profile_id or not resume or resume[1] != target:
+            self._invalidate_metadata()
+            raise TailscaleError("Profile or exit selection changed or could not be verified. Check the exit menu.")
+        self.set_exit_node(target)
 
     def set_exit_node(self, target: str) -> None:
         try:

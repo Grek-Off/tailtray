@@ -18,8 +18,9 @@ from .settings import autostart_enabled
 
 INTERNET_CHECK_PROMPT = (
     "Connect to Cloudflare (1.1.1.1:443) through tailscale0? "
-    "Cloudflare can see the outgoing IP address. The test performs a single TLS handshake "
-    "without sending an HTTP request. It checks IPv4 reachability only."
+    "Cloudflare can see the outgoing IP address. If routing changes during the check, "
+    "that address may belong to a different exit node. The test performs one IPv4 TLS "
+    "handshake without sending an HTTP request."
 )
 
 
@@ -79,7 +80,7 @@ class OperationCoordinator:
         return not self._shutdown and not self.busy and self._observed_epoch == self._mutation_epoch
 
     def submit(self, name: str, function: Callable[[], Any], *, queue_disconnect: bool = False,
-               on_success: Callable | None = None) -> bool:
+               on_success: Callable | None = None, keep_success_on_disconnect: bool = False) -> bool:
         if self._shutdown:
             return False
         if self.busy:
@@ -89,6 +90,7 @@ class OperationCoordinator:
         self._mutation_epoch += 1
         self.state = OperationState(name, True, False)
         self._active_success = on_success
+        self._keep_success_on_disconnect = keep_success_on_disconnect
         try:
             future = self.executor.submit(function)
         except Exception as exc:
@@ -113,6 +115,8 @@ class OperationCoordinator:
                 error = exc
             queued = self.state.queued_disconnect
             success_callback = getattr(self, "_active_success", None)
+            if queued and not self._keep_success_on_disconnect:
+                success_callback = None
             self._active_success = None
             self._mutation_epoch += 1
             self.state = OperationState()
@@ -122,7 +126,7 @@ class OperationCoordinator:
                     self.submit("Disconnecting", disconnect)
             if self._done is not None:
                 try:
-                    if not queued and error is None and success_callback is not None:
+                    if error is None and success_callback is not None:
                         success_callback(result)
                 except Exception as callback_error:
                     error = callback_error
@@ -346,9 +350,9 @@ class OperationControllerMixin:
                     else:
                         self._change_exit_node(args[0])
             elif command == "resume-exit":
-                resume = self.snapshot.resume_exit(self.settings)
-                if resume and args == (self.snapshot.profile_id, resume[1]):
-                    self._change_exit_node(resume[1])
+                if (self.operation_coordinator.observation_current and not self.control_required
+                        and self.snapshot.profile_id == args[0]):
+                    self._action("Resume exit node", partial(self.cli.resume_exit_node, *args))
             elif command == "preference":
                 self._action("Preference change", lambda: self.cli.set_preference(args[0], checked))
             elif command == "copy":
@@ -395,10 +399,13 @@ class OperationControllerMixin:
             except OSError as exc:
                 self.notify("TailTray", f"Exit node changed but could not save the shortcut: {exc}")
 
-        self._action("Exit node change", lambda: self.cli.set_exit_node(target), on_success=remember)
+        self._action("Exit node change", lambda: self.cli.set_exit_node(target), on_success=remember,
+                     keep_success_on_disconnect=True)
 
-    def _action(self, description: str, function: Callable[[], Any], *, on_success: Callable | None = None) -> bool:
-        started = self.operation_coordinator.submit(description, function, on_success=on_success)
+    def _action(self, description: str, function: Callable[[], Any], *, on_success: Callable | None = None,
+                keep_success_on_disconnect: bool = False) -> bool:
+        started = self.operation_coordinator.submit(description, function, on_success=on_success,
+                                                    keep_success_on_disconnect=keep_success_on_disconnect)
         if hasattr(self, "_render_menu"):
             self._render_menu()
         return started

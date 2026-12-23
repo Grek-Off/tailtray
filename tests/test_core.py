@@ -281,6 +281,52 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(disabled.profile_id, "p1")
         self.assertEqual(calls, ["status", "switch", "get", "status", "status", "get"])
 
+    def test_resume_revalidates_profile_preference_and_stable_node_immediately_before_write(self):
+        for change in ("profile", "selection", "removed", "reassigned", "permission", "unchanged"):
+            with self.subTest(change=change):
+                calls = []
+                status = json.loads(json.dumps(STATUS))
+                status["BackendState"] = "Stopped"
+                status.pop("ExitNodeStatus")
+                peer = status["Peer"]["nodekey:abc"]
+                peer["ExitNode"] = False
+                profile, preference = "one", ""
+                def runner(argv, timeout):
+                    calls.append(argv[1:])
+                    if argv[1] == "status":
+                        return CommandResult(json.dumps(status))
+                    if argv[1] == "switch":
+                        return CommandResult(json.dumps([{"id": profile, "selected": True}]))
+                    if argv[1] == "get":
+                        if preference is None:
+                            return CommandResult("", "permission denied", 1)
+                        return CommandResult(json.dumps({"exit-node": preference}))
+                    self.assertEqual(argv[1], "set")
+                    return CommandResult()
+
+                cli = TailscaleCLI(runner=runner)
+                before = cli.snapshot()
+                self.assertEqual(before.resume_exit("node-1"), ("amsterdam", "100.100.1.1"))
+                calls.clear()
+                if change == "profile":
+                    profile = "two"
+                elif change == "selection":
+                    preference = "auto:any"
+                elif change == "permission":
+                    preference = None
+                elif change == "removed":
+                    peer["ExitNodeOption"] = False
+                elif change == "reassigned":
+                    peer["ID"] = "new"
+                if change == "unchanged":
+                    cli.resume_exit_node("one", "node-1", "100.100.1.1")
+                    self.assertEqual(calls[-1], ["set", "--exit-node=100.100.1.1"])
+                else:
+                    with self.assertRaises(TailscaleError):
+                        cli.resume_exit_node("one", "node-1", "100.100.1.1")
+                    self.assertNotIn("set", [args[0] for args in calls])
+                self.assertEqual([args[0] for args in calls[:3]], ["status", "switch", "get"])
+
     def test_optional_metadata_cache_is_not_reused_for_another_profile(self):
         payload = json.loads(json.dumps(STATUS))
         payload["CurrentTailnet"]["Name"] = "other.example"

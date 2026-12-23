@@ -241,8 +241,23 @@ class StateIntegrationTests(unittest.TestCase):
             self.assertEqual(shortcut.text(), "Resume home router")
             shortcut.trigger()
             self.finish_command()()
-            app.cli.set_exit_node.assert_called_with("100.64.0.3")
+            app.cli.resume_exit_node.assert_called_once_with("p", "router", "100.64.0.3")
             app.cli.connect.assert_not_called()
+
+    def test_queued_disconnect_keeps_the_shortcut_without_reconnecting(self):
+        app = self.controller
+        snapshot = replace(self.online_snapshot(), preferences={"exit-node": "box"},
+                           exit_nodes=(ExitNode("router", "box", "100.64.0.2", online=True),),
+                           profiles=(Profile("p", "me", selected=True),))
+        self.reply(snapshot)
+        self.assertTrue(self.action("exit:router").isChecked())
+        with patch("tailtray.qt_app.save_settings"):
+            self.action("none").trigger()
+            self.action("connection").trigger()
+            self.finish_command()
+            self.assertEqual(app.settings["last_exit_nodes"], {"p": "router"})
+            self.assertEqual(self.finish_command(), app.cli.disconnect)
+            self.assertFalse(app.settings["want_connected"])
 
     def test_failed_change_preserves_history_and_automatic_resumes_as_automatic(self):
         app = self.controller
@@ -264,7 +279,7 @@ class StateIntegrationTests(unittest.TestCase):
             self.reply(replace(snapshot, preferences={"exit-node": ""}, exit_node_id="", exit_node_online=None))
             self.action("resume-exit").trigger()
             self.finish_command()()
-            app.cli.set_exit_node.assert_called_once_with("auto:any")
+            app.cli.resume_exit_node.assert_called_once_with("p", "auto:any", "auto:any")
 
     def test_failed_disconnect_and_connect_release_busy_and_restore_action(self):
         self.reply(Snapshot(backend_state="Running", self_online=True))

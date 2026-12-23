@@ -71,20 +71,24 @@ previous selection for that saved profile, including automatic selection.
 TailTray stores the profile ID and stable node ID or automatic mode in
 `~/.config/tailtray/config.json` (under `$XDG_CONFIG_HOME` when configured).
 It resolves the current address from the daemon. The shortcut stays hidden
-if the profile is unknown or the previous node is offline or missing.
+if the profile is unknown or the previous node is offline or missing. Before
+applying the shortcut, TailTray rereads the current profile, preferences and
+node list. A changed profile or exit selection cancels the operation.
 
 For a selected exit node, try these checks in order.
 
 1. **Ping** checks how Tailscale reaches the node.
 2. **Test tunnel** sends a TSMP ping through WireGuard, then refreshes status.
    It can test a peer even when normal ICMP echo requests are blocked.
-3. **Test internet via exit node** asks for confirmation before making a
+3. **Test internet on tailscale0** asks for confirmation before making a
    single TLS connection to Cloudflare at `1.1.1.1:443`. Cloudflare can see
    the outgoing address. TailTray binds the socket to `tailscale0`, verifies
    the certificate and sends no HTTP request. The test requires a Linux TUN
-   interface. It stops if binding fails or the active exit changes. A reply
-   establishes IPv4 reachability to that endpoint only. DNS, IPv6 and other
-   destinations may behave differently.
+   interface. A failed bind stops the check. The interface can use a different
+   exit if routing changes during the handshake. TailTray checks the selected
+   exit before and after the probe and discards the result if it detects a
+   change. A reply establishes IPv4 reachability to that endpoint only.
+   DNS, IPv6 and other destinations may behave differently.
 
 Diagnostics run one at a time. Disconnect and tailnet switching remain
 available. No check disables an exit node, restarts the service or changes

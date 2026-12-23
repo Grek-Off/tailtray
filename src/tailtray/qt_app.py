@@ -254,7 +254,7 @@ class TailTrayQtApp(OperationControllerMixin, QObject):
 
     @staticmethod
     def confirm_internet_check() -> bool:
-        answer = QMessageBox.question(None, "Test internet via exit node?", INTERNET_CHECK_PROMPT,
+        answer = QMessageBox.question(None, "Test internet on tailscale0?", INTERNET_CHECK_PROMPT,
                                       QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Ok,
                                       QMessageBox.StandardButton.Cancel)
         return answer == QMessageBox.StandardButton.Ok

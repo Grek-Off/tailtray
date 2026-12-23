@@ -206,7 +206,7 @@ class TailTrayApp(OperationControllerMixin):
     @staticmethod
     def confirm_internet_check() -> bool:
         dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.CANCEL,
-                                   text="Test internet via exit node?")
+                                   text="Test internet on tailscale0?")
         dialog.format_secondary_text(INTERNET_CHECK_PROMPT)
         dialog.add_button("Test connection", Gtk.ResponseType.OK)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)

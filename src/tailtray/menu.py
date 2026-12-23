@@ -136,6 +136,7 @@ def build_menu(snapshot: Snapshot, *, status: str, busy: bool, operation: str | 
     # `set` changes saved preferences even while Stopped; enable exit-node
     # selection independently of the network being up.
     exit_setting = s.configured_exit_node
+    exit_choice = s.exit_choice_id(exit_setting)
     automatic_exit = exit_setting == "auto:any"
     exit_checks = []
     if s.exit_node_id:
@@ -147,14 +148,16 @@ def build_menu(snapshot: Snapshot, *, status: str, busy: bool, operation: str | 
                                      "tunnel", (peer.id, peer.ping_ip),
                                      enabled=connected and bool(peer.ping_ip) and not probe))
         exit_checks.extend((
-            Entry("internet", "Testing internet…" if probe == "internet" else "Test internet via exit node…",
+            Entry("internet", "Testing internet…" if probe == "internet" else "Test internet on tailscale0…",
                   "internet", (s.exit_node_id,), enabled=ready and s.exit_node_active and not probe),
             Entry("sep-exit-checks", separator=True),
         ))
-    resume = s.resume_exit(settings)
+    history = settings.get("last_exit_nodes", {})
+    choice = history.get(s.profile_id, "")
+    resume = s.resume_exit(choice)
     if resume:
         exit_checks.append(Entry("resume-exit", f"Resume {resume[0]}", "resume-exit",
-                                 (s.profile_id, resume[1]), enabled=editable))
+                                 (s.profile_id, choice, resume[1]), enabled=editable))
     exit_nodes = (
         *exit_checks,
         Entry("none", "None", "exit-node", ("",), enabled=editable,
@@ -163,7 +166,7 @@ def build_menu(snapshot: Snapshot, *, status: str, busy: bool, operation: str | 
               checked=automatic_exit),
         *(Entry("exit:" + n.id, n.label, "exit-node", (n.target,),
                 enabled=editable and (n.online or n.selected),
-                checked=(n.selected if exit_setting is None else exit_setting in {n.target, n.id, n.name})
+                checked=(n.selected if exit_setting is None else bool(exit_choice) and n.id == exit_choice)
                 and not automatic_exit) for n in s.exit_nodes),
     )
     detail = "  ·  ".join(part for part in (s.hostname, s.ips[0] if s.ips else "") if part)

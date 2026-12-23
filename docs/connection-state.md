@@ -45,7 +45,7 @@ commands were checked against 1.106.6 on 2026-12-23.
 | Ping | `tailscale ping --c=3 --timeout=2s --until-direct=false IP` accepts relay replies. |
 | Test tunnel | `tailscale ping --tsmp --c=2 --timeout=3s IP` probes WireGuard. |
 | Network diagnostics | `tailscale netcheck --format=json` with a 20-second process timeout. |
-| Test internet via exit node | Check `status --json` before and after a confirmed TLS handshake bound to `tailscale0`. |
+| Test internet on tailscale0 | Check `status --json` before and after a confirmed TLS handshake bound to `tailscale0`. |
 
 [Official CLI reference](https://tailscale.com/docs/reference/tailscale-cli).
 
