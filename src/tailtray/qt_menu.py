@@ -10,20 +10,29 @@ class QtMenu:
     def __init__(self, activate):
         self.menu = QMenu()
         self.activate = activate
+        self._native_toggle = False
         # Keep Python wrappers for nested QMenus alive.  Qt 6.10 can otherwise
         # release a wrapper while its menuAction is still installed in a menu.
         self._submenus: dict[str, QMenu] = {}
 
     def update(self, entries: tuple[Entry, ...]) -> bool:
         """Return whether items were added/removed, not merely changed or moved."""
-        return self._sync(self.menu, entries)
+        changed = self._sync(self.menu, entries)
+        self._native_toggle = False
+        return changed
 
     def _trigger(self, action: QAction, checked: bool) -> None:
         entry = action._entry
         if entry is not None and entry.enabled and entry.command:
+            # Native checkboxes flip before dispatch. Restore the observed
+            # value even if the daemon model has not changed at all.
+            if entry.checked is not None:
+                self._native_toggle = True
             self.activate(entry, checked)
 
     def _sync(self, menu: QMenu, entries: tuple[Entry, ...]) -> bool:
+        if not self._native_toggle and getattr(menu, "_entries", None) == entries:
+            return False
         existing = {action.objectName(): action for action in menu.actions()}
         keys = {entry.key for entry in entries}
         membership_changed = existing.keys() != keys
@@ -38,6 +47,7 @@ class QtMenu:
                     submenu.deleteLater()
                 else:
                     action.deleteLater()
+        order = [key for key in existing if key in keys]
         for index, entry in enumerate(entries):
             action = existing.get(entry.key)
             if action is None:
@@ -50,6 +60,7 @@ class QtMenu:
                     action.triggered.connect(lambda checked=False, a=action: self._trigger(a, checked))
                 action.setObjectName(entry.key)
                 menu.addAction(action)
+                order.append(entry.key)
             action._entry = entry
             action.setSeparator(entry.separator)
             action.setVisible(entry.separator or bool(entry.label))
@@ -66,10 +77,12 @@ class QtMenu:
                 submenu.setTitle(entry.label)
                 child_changed = self._sync(submenu, entry.children)
                 membership_changed = membership_changed or child_changed
-            current = menu.actions()
-            # PySide may materialize a different Python wrapper for the same
-            # QAction, especially for submenu menuActions on Qt 6.10.
-            if current[index].objectName() != action.objectName():
+            # Retrieving the entire QAction list for every item makes normal
+            # refreshes quadratic on large tailnets.
+            if order[index] != entry.key:
+                before = existing[order[index]]
                 menu.removeAction(action)
-                menu.insertAction(current[index], action)
+                menu.insertAction(before, action)
+                order.insert(index, order.pop(order.index(entry.key, index)))
+        menu._entries = entries
         return membership_changed

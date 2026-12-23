@@ -29,6 +29,12 @@ def main():
     assert activate.call_args.args[0].command == "connect"
     dns.activate()
     assert activate.call_args.args[1] is False
+    renderer.update((Entry("connection", "Connect", "connect"),
+                     Entry("more", "More", children=(Entry("dns", "DNS", "preference", checked=True),))))
+    assert dns.get_active() and activate.call_count == 2
+    for order in ("abcd", "edfac", "fedca", "aefdg", "gdefa"):
+        renderer.update(tuple(Entry(key, key) for key in order))
+        assert [item._key for item in renderer.menu.get_children()] == list(order)
     snapshot = Snapshot(backend_state="Running", devices=(Device("pc", "PC", ("100.64.0.1",)),))
     options = dict(status="Connected", busy=False, operation=None, settings={}, secrets_available=False,
                    has_key=False, autostart=False)
