@@ -369,7 +369,7 @@ class StateIntegrationTests(unittest.TestCase):
 
     def test_cancelled_operator_prompt_keeps_recovery_and_never_repeats_on_polls(self):
         self.controller.settings.update(automatic_login=True, automatic_reconnect=True)
-        self.controller.auth_key = "tskey-test"
+        self.controller.auth_key = "saved credential"
         denied = Snapshot(backend_state="NeedsLogin", preferences={"operator": "other"})
         with patch.object(self.controller, "notify") as notify:
             self.reply(denied)
@@ -553,7 +553,7 @@ class StateIntegrationTests(unittest.TestCase):
 
     def test_add_tailnet_uses_new_browser_login_not_old_url_or_key(self):
         profiles = (Profile("a", "a", selected=True),)
-        self.controller.auth_key = "tskey-test-old-network"
+        self.controller.auth_key = "saved credential"
         self.controller.settings["automatic_login"] = True
         self.reply(Snapshot(backend_state="Running", profiles=profiles, auth_url="https://login.tailscale.com/old"))
         with patch("tailtray.qt_app.save_settings"), patch.object(self.controller, "_open_login_url") as opened:
@@ -598,7 +598,7 @@ class StateIntegrationTests(unittest.TestCase):
             self.assertEqual(opened.call_count, 1)
 
     def test_bound_auth_key_never_crosses_tailnets_or_missing_metadata(self):
-        self.controller.auth_key = "tskey-test-network-a"
+        self.controller.auth_key = "saved credential"
         self.controller.settings["auth_key_profile"] = "a"
         for profiles, expected in (((Profile("a", "a", selected=True),), True),
                                    ((Profile("b", "b", selected=True),), False), ((), False)):
@@ -613,17 +613,18 @@ class StateIntegrationTests(unittest.TestCase):
     def test_failed_key_replacement_does_not_relabel_the_previous_key(self):
         self.reply(Snapshot(backend_state="Running", profiles=(Profile("b", "b", selected=True),)))
         self.controller.settings["auth_key_profile"] = "a"
-        self.controller.auth_key = "tskey-test-a"
+        self.controller.auth_key = "saved credential"
         self.controller.secrets.set.side_effect = RuntimeError("keyring locked")
         with patch("tailtray.qt_app.save_settings"), self.assertRaises(RuntimeError):
-            self.controller._store_auth_key("tskey-test-b")
+            self.controller._store_auth_key("replacement credential")
+        self.controller.secrets.set.assert_called_once_with("replacement credential")
         self.assertEqual(self.controller.settings["auth_key_profile"], "unbound")
         self.assertEqual(self.controller.auth_key, "")
         self.assertFalse(self.controller._auth_key_matches_profile())
 
     def test_failed_binding_write_still_blocks_a_retried_profile_change(self):
         self.reply(Snapshot(backend_state="Running", profiles=(Profile("a", "a", selected=True),)))
-        self.controller.auth_key = "tskey-test-a"
+        self.controller.auth_key = "saved credential"
         with patch("tailtray.qt_app.save_settings", side_effect=OSError("disk full")) as save:
             for _ in range(2):
                 with self.assertRaises(OSError):
