@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — 2026-12-23
+
+- Inspect peer paths, current and last session protocols (including Hybrid PQ),
+  traffic counters and handshake times. Copy hostnames and MagicDNS addresses.
+- Run Ping, a WireGuard tunnel test and network diagnostics on demand. An
+  optional, confirmed TLS check tests IPv4 connectivity through `tailscale0`.
+- Resume the previous exit node or automatic mode for the selected profile.
+  Refresh preferences when the daemon reports a different exit node.
+- Keep connection actions available during diagnostics, discard stale results
+  after network changes and skip unchanged Qt and GTK submenu updates.
+
 ## 0.1.7 — 2026-11-30
 
 - Add native Fedora 45 RPM/SRPM packages and a signed DNF repository, including

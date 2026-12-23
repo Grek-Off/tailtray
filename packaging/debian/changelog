@@ -1,3 +1,10 @@
+tailtray (0.2.0-1) unstable; urgency=low
+
+  * Add peer, tunnel and network diagnostics and per-profile exit node shortcuts.
+  * Skip unchanged native menu updates.
+
+ -- Vladimir Grekov <grekov.vs@gmail.com>  Wed, 23 Dec 2026 15:00:00 +0300
+
 tailtray (0.1.7-1) unstable; urgency=low
 
   * Add Fedora 45 to native builds and signed repository consumers.

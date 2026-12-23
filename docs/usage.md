@@ -23,7 +23,7 @@ user, unless stated otherwise.
 - List devices in the current tailnet, their online/offline state and all
   Tailscale IP addresses; click an address to copy it.
 - Dedicated `Tailnet` menu for switching saved networks/profiles and adding a new one.
-- Select, disable or automatically choose an exit node.
+- Select, disable, resume or automatically choose an exit node.
 - Manage DNS, subnet routes, LAN access through an exit node, shields-up and update checks.
 - Start `tailscaled` and grant the current user operator permissions through the
   standard polkit dialog.
@@ -38,6 +38,58 @@ user, unless stated otherwise.
 - Start automatically with the desktop session.
 - Standard one-time browser sign-in.
 - Optional unattended sign-in with an auth key stored in GNOME Keyring/libsecret.
+
+## Connection and network diagnostics
+
+Open **Devices → device** to copy an IP, hostname or MagicDNS address.
+Choose **Details** for a snapshot of the peer's OS, addresses, recent path,
+WireGuard session, last handshake in local time and byte counters. The menu
+uses the regular daemon status poll. Hovering over a device starts no probes.
+
+- **Direct**, **Peer relay** and **DERP** describe the path for a recently
+  active peer. **Idle** means the daemon reported no recent activity. An idle
+  device can still be online.
+- **Hybrid PQ** identifies a hybrid post-quantum WireGuard session. Tailscale
+  1.106.4 introduced the current protocol field. From 1.106.5, **Last session**
+  can also show a previous protocol after the session ended. Older clients can
+  omit these fields. TailTray leaves unavailable information blank or unknown.
+- **Ping** sends up to three Tailscale probes. The last reply shows latency
+  and its route. A relay reply counts as success. The menu keeps the result
+  in memory for about one minute. A successful ping does not establish that
+  a web server or another application on the device is reachable.
+
+Choose **More → Network diagnostics** to run the official `tailscale netcheck`
+probes. The report shows IPv4/IPv6 STUN replies, UDP reachability, NAT mapping
+behavior, captive portal detection and the preferred DERP region with latency
+when available. This checks the local network and can contact external test
+servers. The report omits public endpoint addresses.
+
+### Exit node checks and shortcuts
+
+Use **Exit node → None** to stop using an exit node. **Resume** restores the
+previous selection for that saved profile, including automatic selection.
+TailTray stores the profile ID and stable node ID or automatic mode in
+`~/.config/tailtray/config.json` (under `$XDG_CONFIG_HOME` when configured).
+It resolves the current address from the daemon. The shortcut stays hidden
+if the profile is unknown or the previous node is offline or missing.
+
+For a selected exit node, try these checks in order.
+
+1. **Ping** checks how Tailscale reaches the node.
+2. **Test tunnel** sends a TSMP ping through WireGuard, then refreshes status.
+   It can test a peer even when normal ICMP echo requests are blocked.
+3. **Test internet via exit node** asks for confirmation before making a
+   single TLS connection to Cloudflare at `1.1.1.1:443`. Cloudflare can see
+   the outgoing address. TailTray binds the socket to `tailscale0`, verifies
+   the certificate and sends no HTTP request. The test requires a Linux TUN
+   interface. It stops if binding fails or the active exit changes. A reply
+   establishes IPv4 reachability to that endpoint only. DNS, IPv6 and other
+   destinations may behave differently.
+
+Diagnostics run one at a time. Disconnect and tailnet switching remain
+available. No check disables an exit node, restarts the service or changes
+your routing preferences. A failed test alone never triggers a sign-in or
+operator prompt.
 
 ## Control permissions and sign-in recovery
 
