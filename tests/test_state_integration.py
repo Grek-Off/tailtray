@@ -1,8 +1,10 @@
 """Exercise the real Qt controller with deterministic daemon replies."""
 
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 import os
+from threading import Event, get_ident
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -146,6 +148,32 @@ class StateIntegrationTests(unittest.TestCase):
             notify.assert_not_called()
             self.assertFalse(app.settings["want_connected"])
             self.assertFalse(app._pings)
+
+    def test_background_completion_returns_to_the_qt_thread(self):
+        app = self.controller
+        self.reply(self.online_snapshot())
+        main_thread = get_ident()
+        workers, results = [], []
+        release = Event()
+
+        def netcheck():
+            workers.append(get_ident())
+            if not release.wait(3):
+                raise TimeoutError("UI did not release diagnostic")
+            return "UDP reachable: Yes"
+
+        with ThreadPoolExecutor(max_workers=1) as executor, patch.object(app, "show_report") as report:
+            app.operation_coordinator.executor = executor
+            app.cli.netcheck.side_effect = netcheck
+            report.side_effect = lambda title, text: results.append((get_ident(), title, text))
+            self.action("netcheck").trigger()
+            release.set()
+            deadline = time.monotonic() + 3
+            while not results and time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.005)
+        self.assertTrue(workers and workers[0] != main_thread)
+        self.assertEqual(results, [(main_thread, "Network diagnostics", "UDP reachable: Yes")])
 
     def test_refreshes_during_ping_reject_removed_peers_changed_ip_or_tailnet(self):
         app = self.controller
@@ -664,6 +692,16 @@ class StateIntegrationTests(unittest.TestCase):
         self.assertEqual(len(self.controller.executor.pending), 1)
         self.reply(Snapshot(backend_state="Stopped"))
         self.assertIn("Connect", self.labels())
+
+    def test_explicit_refresh_bypasses_the_metadata_cache(self):
+        app = self.controller
+        self.reply(Snapshot(backend_state="Stopped"))
+        app.refresh()
+        self.reply(Snapshot(backend_state="Stopped"))
+        app.cli.invalidate_metadata.assert_not_called()
+        self.action("refresh").trigger()
+        app.cli.invalidate_metadata.assert_called_once_with()
+        self.assertEqual(app.executor.pending[0][0], app.cli.snapshot)
 
     def test_open_menu_updates_status_without_replacing_tree(self):
         self.reply(Snapshot(backend_state="Running", self_online=True))

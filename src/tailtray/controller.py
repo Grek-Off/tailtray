@@ -189,7 +189,7 @@ class OperationControllerMixin:
         if (previous is None or previous.network_id != snapshot.network_id
                 or previous.profile_id != snapshot.profile_id or previous.backend_state != snapshot.backend_state
                 or previous.exit_node_id != snapshot.exit_node_id or previous.exit_node_online != snapshot.exit_node_online
-                or previous.error_kind != snapshot.error_kind):
+                or previous.error_kind != snapshot.error_kind or previous.connected != snapshot.connected):
             self._probe_generation += 1
             self._pings.clear()
             if self._report is not None:
@@ -357,6 +357,9 @@ class OperationControllerMixin:
                 self._action("Preference change", lambda: self.cli.set_preference(args[0], checked))
             elif command == "copy":
                 self.copy_address(*args)
+            elif command == "refresh":
+                self.cli.invalidate_metadata()
+                self.refresh()
             elif command == "details":
                 self._show_peer(*args)
             elif command in {"ping", "tunnel", "netcheck", "internet"}:
@@ -364,7 +367,7 @@ class OperationControllerMixin:
             else:
                 callbacks = {
                     "connect": self.connect_tailscale, "disconnect": self.disconnect_tailscale,
-                    "refresh": self.refresh, "quit": self.quit, "admin": self.open_admin_console,
+                    "quit": self.quit, "admin": self.open_admin_console,
                     "installation": self.open_installation_guide, "login": self.interactive_login,
                     "full-restart": self.confirm_full_restart, "start-service": self.start_service,
                     "grant-operator": self.grant_operator, "auth-key": self.prompt_auth_key,

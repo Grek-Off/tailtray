@@ -198,7 +198,9 @@ Both interfaces share the same command controller. Operations run sequentially,
 and stale poll responses are discarded after a state change. A Disconnect
 requested while connecting is remembered and runs after the current command.
 Failure to read optional preferences does not erase connection status; fresh
-profiles and preferences are cached for 30 seconds.
+profiles and preferences are cached for 30 seconds. **More → Maintenance →
+Refresh status** clears both caches for the next poll. A change of the
+reported exit node also refreshes preferences on that poll.
 
 A coordination-server outage can leave existing tunnels working. TailTray shows
 a warning and lets the daemon recover; automatic `up` applies to `Stopped`, not

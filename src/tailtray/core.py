@@ -551,7 +551,8 @@ class TailscaleCLI:
         self._profiles_cache: tuple[float, tuple[Profile, ...], tuple[str, ...]] | None = None
         self._preferences_cache: tuple[float, Mapping[str, Any], tuple[str, ...]] | None = None
 
-    def _invalidate_metadata(self) -> None:
+    def invalidate_metadata(self) -> None:
+        """Make the next poll read profiles and preferences even inside their TTL."""
         with self._metadata_lock:
             self._metadata_epoch += 1
             self._profiles_cache = None
@@ -612,16 +613,16 @@ class TailscaleCLI:
 
     def snapshot(self, *, fresh_metadata: bool = False) -> Snapshot:
         try:
+            with self._metadata_lock:
+                metadata_epoch = self._metadata_epoch
+                profile_cache = self._profiles_cache
+                preference_cache = self._preferences_cache
             status_payload = self._status()
             context = self._status_context(status_payload)
             exit_status = status_payload.get("ExitNodeStatus")
             exit_id = str(exit_status.get("ID") or "") if isinstance(exit_status, Mapping) else ""
             pref_context = (*context, exit_id)
             now = time.monotonic()
-            with self._metadata_lock:
-                metadata_epoch = self._metadata_epoch
-                profile_cache = self._profiles_cache
-                preference_cache = self._preferences_cache
             profiles: tuple[Profile, ...] = ()
             preferences: Mapping[str, Any] = {}
             control_error = ""
@@ -677,7 +678,7 @@ class TailscaleCLI:
         try:
             self._run(["up"], timeout=25)
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def grant_operator(self, username: str) -> None:
         """Acquire only local daemon control; do not change the VPN/login state."""
@@ -699,13 +700,13 @@ class TailscaleCLI:
         finally:
             # A successful pkexec must be verified with fresh prefs, not the
             # previous 30-second cache. Failures can also change daemon state.
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def disconnect(self) -> None:
         try:
             self._run(["down"])
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def wait_for_daemon(self, timeout: float = 20.0) -> None:
         deadline = time.monotonic() + timeout
@@ -740,7 +741,7 @@ class TailscaleCLI:
         actual = self.snapshot(fresh_metadata=True)
         resume = actual.resume_exit(choice)
         if actual.profile_id != profile_id or not resume or resume[1] != target:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
             raise TailscaleError("Profile or exit selection changed or could not be verified. Check the exit menu.")
         self.set_exit_node(target)
 
@@ -748,7 +749,7 @@ class TailscaleCLI:
         try:
             self._run(["set", f"--exit-node={target}"])
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def set_preference(self, name: str, enabled: bool) -> None:
         if name not in self.SAFE_BOOLEAN_PREFS:
@@ -756,7 +757,7 @@ class TailscaleCLI:
         try:
             self._run(["set", f"--{name}={'true' if enabled else 'false'}"])
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def switch_profile(self, profile_id: str) -> None:
         if not profile_id:
@@ -764,7 +765,7 @@ class TailscaleCLI:
         try:
             self._run(["switch", profile_id], timeout=30)
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def begin_interactive_login(self) -> str:
         """Add a new profile. Existing NeedsLogin recovery uses bare up."""
@@ -798,7 +799,7 @@ class TailscaleCLI:
                 raise TailscaleError(detail or "Could not start sign-in", kind=_classify_error(detail), returncode=result.returncode)
             return ""
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def login_with_auth_key(self, auth_key: str) -> None:
         if not auth_key.startswith("tskey-"):
@@ -814,7 +815,7 @@ class TailscaleCLI:
                 handle.write("\n")
             self._run(["login", f"--auth-key=file:{path}", "--timeout=30s"], timeout=35)
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
             path.unlink(missing_ok=True)
 
 
