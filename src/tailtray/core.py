@@ -9,6 +9,7 @@ models.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,8 @@ import tempfile
 from threading import Lock
 import time
 from typing import Any, Callable, Mapping, Optional, Sequence
+
+from .diagnostics import PeerStats, PingResult, network_report, parse_ping, check_tunnel_tls
 
 
 # Accept the CLI's authentication prompt / standalone URL, not a documentation
@@ -92,6 +95,19 @@ class Device:
     online: bool = False
     os: str = ""
     is_self: bool = False
+    hostname: str = ""
+    dns_name: str = ""
+    stats: PeerStats = PeerStats()
+
+    @property
+    def ping_ip(self) -> str:
+        if not self.is_self:
+            for address in self.ips:
+                try:
+                    return str(ip_address(address))
+                except ValueError:
+                    continue
+        return ""
 
     @property
     def label(self) -> str:
@@ -120,6 +136,17 @@ class Snapshot:
     self_online: Optional[bool] = None
     control_error: str = ""
     control_error_kind: str = ""
+
+    @property
+    def profile_id(self) -> str:
+        return next((profile.id for profile in self.profiles if profile.selected), "")
+
+    @property
+    def network_id(self) -> tuple[str, str]:
+        return self.tailnet, next((d.id for d in self.devices if d.is_self), "")
+
+    def peer(self, peer_id: str) -> Device | None:
+        return next((d for d in self.devices if d.id == peer_id and not d.is_self), None)
 
     @property
     def operator_user(self) -> str | None:
@@ -409,6 +436,8 @@ def parse_status(payload: Mapping[str, Any], *, profiles: tuple[Profile, ...] = 
                 online=payload.get("BackendState") == "Running",
                 os=str(self_node.get("OS") or ""),
                 is_self=True,
+                hostname=str(self_node.get("HostName") or "").rstrip("."),
+                dns_name=str(self_node.get("DNSName") or "").rstrip("."),
             )
         )
     nodes: list[ExitNode] = []
@@ -423,6 +452,9 @@ def parse_status(payload: Mapping[str, Any], *, profiles: tuple[Profile, ...] = 
                 ips=tuple(str(ip) for ip in peer_ips),
                 online=bool(peer.get("Online")),
                 os=str(peer.get("OS") or ""),
+                hostname=str(peer.get("HostName") or "").rstrip("."),
+                dns_name=peer_dns_name,
+                stats=PeerStats.from_status(peer),
             )
         )
         if not peer.get("ExitNodeOption"):
@@ -520,11 +552,45 @@ class TailscaleCLI:
             raise TailscaleError(detail or "Tailscale command failed", kind=_classify_error(detail), returncode=result.returncode)
         return result
 
+    def _status(self) -> Mapping[str, Any]:
+        payload = _json(self._run(["status", "--json"], timeout=8), "tailscale status")
+        if not isinstance(payload, Mapping):
+            raise TailscaleError("tailscale status returned an unexpected value", kind="protocol")
+        return payload
+
+    def ping(self, address: str) -> PingResult:
+        # A relay response is success. By default ping exits nonzero if it
+        # doesn't get a direct path, even if every packet was answered.
+        target = str(ip_address(address))
+        result = self._run(["ping", "--c=3", "--timeout=2s", "--until-direct=false", target], timeout=12)
+        try:
+            return parse_ping(result.stdout)
+        except ValueError as exc:
+            raise TailscaleError(str(exc), kind="protocol") from exc
+
+    def netcheck(self) -> str:
+        payload = _json(self._run(["netcheck", "--format=json"], timeout=20), "tailscale netcheck")
+        if not isinstance(payload, Mapping) or not any(k in payload for k in ("UDP", "IPv4", "IPv6")):
+            raise TailscaleError("Unexpected network diagnostic response", kind="protocol")
+        return network_report(payload)
+
+    def check_exit_internet(self, expected: Snapshot) -> None:
+        def verify_exit() -> None:
+            payload = self._status()
+            status = parse_status(payload)
+            if (not status.exit_node_active or status.exit_node_id != expected.exit_node_id
+                    or status.network_id != expected.network_id):
+                raise TailscaleError("The active exit node changed or is unavailable")
+            if payload.get("TUN") is not True:
+                raise TailscaleError("Internet check requires the tailscale0 network interface")
+
+        verify_exit()
+        check_tunnel_tls()
+        verify_exit()
+
     def snapshot(self) -> Snapshot:
         try:
-            status_payload = _json(self._run(["status", "--json"], timeout=8), "tailscale status")
-            if not isinstance(status_payload, Mapping):
-                raise TailscaleError("tailscale status returned an unexpected value", kind="protocol")
+            status_payload = self._status()
             context = self._status_context(status_payload)
             now = time.monotonic()
             with self._metadata_lock:
