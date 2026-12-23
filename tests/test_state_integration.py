@@ -1,11 +1,15 @@
 """Exercise the real Qt controller with deterministic daemon replies."""
 
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 import os
+from threading import Event, get_ident
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 from tailtray.core import CommandResult, Device, ExitNode, Profile, Snapshot, TailscaleCLI, TailscaleError
+from tailtray.diagnostics import PeerStats, PingResult
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
@@ -76,6 +80,234 @@ class StateIntegrationTests(unittest.TestCase):
                 found = self.action(key, action.menu())
                 if found:
                     return found
+
+    @staticmethod
+    def online_snapshot():
+        device = Device("router", "router", ("100.64.0.2",), True, "linux", hostname="box",
+                        dns_name="router.example.ts.net", stats=PeerStats("Direct", "Hybrid PQ", received="1.2 MiB"))
+        return Snapshot(backend_state="Running", tailnet="home", devices=(device,),
+                        exit_node_id=device.id, exit_node_online=True, preferences={"exit-node": device.ips[0]})
+
+    def test_device_controls_use_cached_data_and_do_not_spawn_work_on_hover(self):
+        from PySide6.QtWidgets import QLabel
+
+        app = self.controller
+        snapshot = self.online_snapshot()
+        self.reply(snapshot)
+        menu = self.action("device:router").menu()
+        menu.aboutToShow.emit()
+        with patch.object(app, "copy_address") as copy:
+            self.action("hostname:router").trigger()
+            copy.assert_called_with("box", "router")
+            self.action("dns:router").trigger()
+            copy.assert_called_with("router.example.ts.net", "router")
+        self.assertIn("Direct · Hybrid PQ", self.action("exit-details:router").text())
+        self.action("details:router").trigger()
+        self.assertIn("Received: 1.2 MiB", app._report.findChild(QLabel).text())
+        self.assertTrue(app._report.isVisible())
+        self.assertEqual(app.executor.pending, [])
+        app.refresh()
+        self.reply(replace(snapshot, tailnet="different"))
+        self.assertIsNone(app._report)
+
+    def test_ping_is_shared_with_exit_preserves_menu_and_expires(self):
+        app = self.controller
+        snapshot = self.online_snapshot()
+        self.reply(snapshot)
+        ping = self.action("ping:router")
+        with patch.object(app, "notify") as notify, patch("tailtray.controller.time.monotonic", return_value=100) as now:
+            ping.trigger()
+            self.assertFalse(app.operation_busy)
+            self.assertFalse(self.action("exit-ping:router").isEnabled())
+            self.assertFalse(self.action("netcheck").isEnabled())
+            self.assertTrue(self.action("connection").isEnabled())
+            self.assertEqual(len(app.executor.pending), 1)
+            self.finish_command(result=PingResult("12 ms", "DERP"))()
+            app.cli.ping.assert_called_once_with("100.64.0.2")
+            notify.assert_called_once_with("TailTray", "router · 12 ms · DERP")
+            self.assertIs(ping, self.action("ping:router"))
+            self.assertTrue(ping.isEnabled())
+            self.assertIn("Last: 12 ms · DERP", ping.text())
+            self.assertEqual(ping.text(), self.action("exit-ping:router").text())
+            now.return_value = 161
+            app.refresh()
+            self.reply(snapshot)
+            self.assertEqual(ping.text(), "Ping")
+
+    def test_disconnect_is_not_queued_behind_ping_and_late_reply_is_ignored(self):
+        app = self.controller
+        self.reply(self.online_snapshot())
+        with patch.object(app, "notify") as notify, patch("tailtray.qt_app.save_settings"):
+            self.action("exit-ping:router").trigger()
+            self.action("connection").trigger()
+            ping, down = app.executor.pending
+            self.assertEqual(down[0], app.cli.disconnect)
+            down[1].set_result(None)
+            ping[1].set_result(PingResult("20 ms", "Direct"))
+            QApplication.processEvents()
+            notify.assert_not_called()
+            self.assertFalse(app.settings["want_connected"])
+            self.assertFalse(app._pings)
+
+    def test_background_completion_returns_to_the_qt_thread(self):
+        app = self.controller
+        self.reply(self.online_snapshot())
+        main_thread = get_ident()
+        workers, results = [], []
+        release = Event()
+
+        def netcheck():
+            workers.append(get_ident())
+            if not release.wait(3):
+                raise TimeoutError("UI did not release diagnostic")
+            return "UDP reachable: Yes"
+
+        with ThreadPoolExecutor(max_workers=1) as executor, patch.object(app, "show_report") as report:
+            app.operation_coordinator.executor = executor
+            app.cli.netcheck.side_effect = netcheck
+            report.side_effect = lambda title, text: results.append((get_ident(), title, text))
+            self.action("netcheck").trigger()
+            release.set()
+            deadline = time.monotonic() + 3
+            while not results and time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.005)
+        self.assertTrue(workers and workers[0] != main_thread)
+        self.assertEqual(results, [(main_thread, "Network diagnostics", "UDP reachable: Yes")])
+
+    def test_refreshes_during_ping_reject_removed_peers_changed_ip_or_tailnet(self):
+        app = self.controller
+        snapshot = self.online_snapshot()
+        self.reply(snapshot)
+        for changed in (replace(snapshot, devices=()), replace(snapshot, tailnet="work"),
+                        replace(snapshot, devices=(replace(snapshot.devices[0], ips=("100.64.0.3",)),))):
+            with self.subTest(changed=changed), patch.object(app, "notify") as notify:
+                self.action("ping:router").trigger()
+                _, future = app.executor.pending.pop(0)
+                for state in (changed, snapshot):
+                    app.refresh()
+                    self.reply(state)
+                future.set_result(PingResult("12 ms", "Direct"))
+                QApplication.processEvents()
+                notify.assert_not_called()
+                self.assertFalse(app._pings)
+                self.assertTrue(self.action("ping:router").isEnabled())
+
+    def test_probe_failure_never_triggers_operator_repair_or_locks_ui(self):
+        app = self.controller
+        self.reply(self.online_snapshot())
+        with patch.object(app, "notify") as notify, patch.object(app, "show_report") as show:
+            self.action("netcheck").trigger()
+            self.finish_command(error=TailscaleError("failed", kind="permission"))
+            notify.assert_called_once()
+            self.assertFalse(app.control_required)
+            self.assertFalse(app.action_error)
+            self.action("netcheck").trigger()
+            self.assertEqual(self.finish_command(result="UDP reachable: Yes"), app.cli.netcheck)
+            show.assert_called_once_with("Network diagnostics", "UDP reachable: Yes")
+            self.action("netcheck").trigger()
+            app._operation_shutdown()
+            self.finish_command(result="stale")
+            show.assert_called_once()
+
+    def test_internet_check_requires_confirmation_and_unchanged_exit(self):
+        app = self.controller
+        snapshot = self.online_snapshot()
+        self.reply(snapshot)
+        with patch.object(app, "confirm_internet_check", return_value=False) as confirm, patch.object(app, "show_report") as show:
+            self.action("internet").trigger()
+            self.assertEqual(app.executor.pending, [])
+            confirm.return_value = True
+            self.action("internet").trigger()
+            self.finish_command()()
+            app.cli.check_exit_internet.assert_called_once_with(snapshot)
+            show.assert_called_once()
+
+            def change_while_confirming():
+                app.refresh()
+                self.reply(replace(snapshot, exit_node_id="another"))
+                return True
+
+            confirm.side_effect = change_while_confirming
+            self.action("internet").trigger()
+            self.assertEqual(app.executor.pending, [])
+
+    def test_tunnel_test_checks_wireguard_and_never_changes_route(self):
+        app = self.controller
+        self.reply(self.online_snapshot())
+        with patch.object(app, "notify") as notify:
+            self.action("tunnel").trigger()
+            self.finish_command(result=PingResult("32 ms", "TSMP"))()
+            app.cli.ping.assert_called_once_with("100.64.0.2", tunnel=True)
+            notify.assert_called_once_with("TailTray", "Tunnel to router replied in 32 ms")
+            self.assertEqual(app.executor.pending[0][0], app.cli.snapshot)
+            app.cli.set_exit_node.assert_not_called()
+            app.cli.disconnect.assert_not_called()
+
+    def test_none_and_resume_remember_stable_exit_only_for_same_profile(self):
+        app = self.controller
+        node = ExitNode("router", "home router", "100.64.0.2", online=True)
+        snapshot = replace(self.online_snapshot(), exit_nodes=(node,), profiles=(Profile("p", "me", selected=True),))
+        self.reply(snapshot)
+        with patch("tailtray.qt_app.save_settings") as save:
+            self.action("none").trigger()
+            self.finish_command()()
+            app.cli.set_exit_node.assert_called_once_with("")
+            self.assertEqual(app.settings["last_exit_nodes"], {"p": "router"})
+            save.assert_called_once()
+            disabled = replace(snapshot, preferences={"exit-node": ""}, exit_node_id="", exit_node_online=None)
+            for unavailable in (replace(disabled, profiles=()), replace(disabled, profiles=(Profile("b", "me", selected=True),)),
+                                replace(disabled, exit_nodes=(replace(node, online=False),)),
+                                replace(disabled, exit_nodes=(replace(node, id="recycled"),)),
+                                replace(disabled, preferences={})):
+                app.refresh()
+                self.reply(unavailable)
+                self.assertIsNone(self.action("resume-exit"))
+            app.refresh()
+            self.reply(replace(disabled, exit_nodes=(replace(node, target="100.64.0.3"),)))
+            shortcut = self.action("resume-exit")
+            self.assertEqual(shortcut.text(), "Resume home router")
+            shortcut.trigger()
+            self.finish_command()()
+            app.cli.resume_exit_node.assert_called_once_with("p", "router", "100.64.0.3")
+            app.cli.connect.assert_not_called()
+
+    def test_queued_disconnect_keeps_the_shortcut_without_reconnecting(self):
+        app = self.controller
+        snapshot = replace(self.online_snapshot(), preferences={"exit-node": "box"},
+                           exit_nodes=(ExitNode("router", "box", "100.64.0.2", online=True),),
+                           profiles=(Profile("p", "me", selected=True),))
+        self.reply(snapshot)
+        self.assertTrue(self.action("exit:router").isChecked())
+        with patch("tailtray.qt_app.save_settings"):
+            self.action("none").trigger()
+            self.action("connection").trigger()
+            self.finish_command()
+            self.assertEqual(app.settings["last_exit_nodes"], {"p": "router"})
+            self.assertEqual(self.finish_command(), app.cli.disconnect)
+            self.assertFalse(app.settings["want_connected"])
+
+    def test_failed_change_preserves_history_and_automatic_resumes_as_automatic(self):
+        app = self.controller
+        app.settings["last_exit_nodes"] = {"p": "old"}
+        snapshot = replace(self.online_snapshot(), preferences={"exit-node": "auto:any"},
+                           profiles=(Profile("p", "me", selected=True),))
+        self.reply(snapshot)
+        with patch.object(app, "notify"), patch("tailtray.qt_app.save_settings") as save:
+            self.action("none").trigger()
+            self.finish_command(error=TailscaleError("failed"))
+            self.assertEqual(app.settings["last_exit_nodes"], {"p": "old"})
+            save.assert_not_called()
+            app.refresh()
+            self.reply(snapshot)
+            self.action("none").trigger()
+            self.finish_command()
+            self.assertEqual(app.settings["last_exit_nodes"], {"p": "auto:any"})
+            app.refresh()
+            self.reply(replace(snapshot, preferences={"exit-node": ""}, exit_node_id="", exit_node_online=None))
+            self.action("resume-exit").trigger()
+            self.finish_command()()
+            app.cli.resume_exit_node.assert_called_once_with("p", "auto:any", "auto:any")
 
     def test_failed_disconnect_and_connect_release_busy_and_restore_action(self):
         self.reply(Snapshot(backend_state="Running", self_online=True))
@@ -460,6 +692,16 @@ class StateIntegrationTests(unittest.TestCase):
         self.assertEqual(len(self.controller.executor.pending), 1)
         self.reply(Snapshot(backend_state="Stopped"))
         self.assertIn("Connect", self.labels())
+
+    def test_explicit_refresh_bypasses_the_metadata_cache(self):
+        app = self.controller
+        self.reply(Snapshot(backend_state="Stopped"))
+        app.refresh()
+        self.reply(Snapshot(backend_state="Stopped"))
+        app.cli.invalidate_metadata.assert_not_called()
+        self.action("refresh").trigger()
+        app.cli.invalidate_metadata.assert_called_once_with()
+        self.assertEqual(app.executor.pending[0][0], app.cli.snapshot)
 
     def test_open_menu_updates_status_without_replacing_tree(self):
         self.reply(Snapshot(backend_state="Running", self_online=True))

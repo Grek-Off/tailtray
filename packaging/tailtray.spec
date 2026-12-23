@@ -1,5 +1,5 @@
 Name:           tailtray
-Version:        0.1.7
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Native tray controller for the Tailscale daemon
 License:        MIT
@@ -56,6 +56,10 @@ done
 %{_datadir}/tailtray/icons/tailtray-hc-v2-*.png
 
 %changelog
+* Wed Dec 23 2026 Vladimir Grekov <grekov.vs@gmail.com> - 0.2.0-1
+- Add peer, tunnel and network diagnostics and per-profile exit node shortcuts
+- Skip unchanged native menu updates
+
 * Mon Nov 30 2026 Vladimir Grekov <grekov.vs@gmail.com> - 0.1.7-1
 - Add native Fedora 45 packages and signed DNF repository
 

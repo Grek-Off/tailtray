@@ -28,10 +28,12 @@ by the official Tailscale daemon.
 - **Connection control:** connect, disconnect and perform a full
   down → service restart → up sequence. Automatic reconnect respects a manual
   Disconnect.
-- **Tailnets and exit nodes:** switch saved profiles, add a tailnet, select an
-  exit node or automatic selection, and control LAN access.
-- **Devices and addresses:** see online/offline devices and copy their Tailscale
-  IP addresses directly from submenus.
+- **Tailnets and exit nodes** — switch saved profiles, add a tailnet, resume
+  the previous exit node, use automatic selection and control LAN access.
+- **Devices** — copy Tailscale IPs, hostnames and MagicDNS addresses. Inspect
+  the recent path, session protocol, traffic and last handshake.
+- **[Diagnostics](docs/usage.md#connection-and-network-diagnostics)** — ping a
+  peer, test the exit tunnel or inspect UDP, NAT and DERP connectivity on demand.
 - **Common preferences:** DNS, subnet routes, shields-up and update checks.
 - **Sign-in and permissions:** browser authentication, polkit-based operator
   repair and optional reusable auth keys stored in the desktop keyring.

@@ -29,8 +29,8 @@ is required after it completes.
 
 ## CLI contract and menu ownership
 
-Verified against installed Tailscale 1.102.3 help on 2026-09-09; recheck when
-changing command construction or supporting a different CLI version.
+Connection commands were checked against Tailscale 1.102.3. Diagnostic
+commands were checked against 1.106.6 on 2026-12-23.
 
 | Tray action | CLI operation |
 | --- | --- |
@@ -42,8 +42,18 @@ changing command construction or supporting a different CLI version.
 | Sign in when NeedsLogin | Bare `tailscale up` for the existing profile; preserve saved flags, extract AuthURL even at subprocess timeout. |
 | Grant local control | `pkexec tailscale set --operator=UNIX_USER`; invalidate prefs cache and re-observe before login/up. |
 | Full restart | down → privileged service restart → wait for daemon → up. |
+| Ping | `tailscale ping --c=3 --timeout=2s --until-direct=false IP` accepts relay replies. |
+| Test tunnel | `tailscale ping --tsmp --c=2 --timeout=3s IP` probes WireGuard. |
+| Network diagnostics | `tailscale netcheck --format=json` with a 20-second process timeout. |
+| Test internet on tailscale0 | Check `status --json` before and after a confirmed TLS handshake bound to `tailscale0`. |
 
 [Official CLI reference](https://tailscale.com/docs/reference/tailscale-cli).
+
+A read-only diagnostic has its own worker slot. A mutation or a change in
+network, profile, connection state or selected exit invalidates the result.
+Peer probes also require the same device ID and target address. Byte counters
+and handshake times appear in a separate snapshot window so traffic by itself
+does not change the exported menu. See [diagnostic limits](usage.md#connection-and-network-diagnostics).
 
 Tailnet selection uses local profile IDs, not email addresses (one login can
 belong to several tailnets). A successful switch restores connection intent;

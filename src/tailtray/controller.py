@@ -4,15 +4,24 @@ from __future__ import annotations
 
 from concurrent.futures import Future, Executor
 from dataclasses import dataclass
+from functools import partial
 import time
 import sys
 import os
 import pwd
 from typing import Callable, Any
 
-from .core import ReconnectPolicy, TailscaleError
+from .core import ReconnectPolicy, Snapshot, TailscaleError
+from .diagnostics import PingResult
 from .menu import build_menu, Entry
 from .settings import autostart_enabled
+
+INTERNET_CHECK_PROMPT = (
+    "Connect to Cloudflare (1.1.1.1:443) through tailscale0? "
+    "Cloudflare can see the outgoing IP address. If routing changes during the check, "
+    "that address may belong to a different exit node. The test performs one IPv4 TLS "
+    "handshake without sending an HTTP request."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +29,13 @@ class OperationState:
     name: str | None = None
     busy: bool = False
     queued_disconnect: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RecentPing:
+    address: str
+    result: PingResult
+    expires: float
 
 
 class OperationCoordinator:
@@ -64,7 +80,7 @@ class OperationCoordinator:
         return not self._shutdown and not self.busy and self._observed_epoch == self._mutation_epoch
 
     def submit(self, name: str, function: Callable[[], Any], *, queue_disconnect: bool = False,
-               on_success: Callable | None = None) -> bool:
+               on_success: Callable | None = None, keep_success_on_disconnect: bool = False) -> bool:
         if self._shutdown:
             return False
         if self.busy:
@@ -74,6 +90,7 @@ class OperationCoordinator:
         self._mutation_epoch += 1
         self.state = OperationState(name, True, False)
         self._active_success = on_success
+        self._keep_success_on_disconnect = keep_success_on_disconnect
         try:
             future = self.executor.submit(function)
         except Exception as exc:
@@ -98,6 +115,8 @@ class OperationCoordinator:
                 error = exc
             queued = self.state.queued_disconnect
             success_callback = getattr(self, "_active_success", None)
+            if queued and not self._keep_success_on_disconnect:
+                success_callback = None
             self._active_success = None
             self._mutation_epoch += 1
             self.state = OperationState()
@@ -107,7 +126,7 @@ class OperationCoordinator:
                     self.submit("Disconnecting", disconnect)
             if self._done is not None:
                 try:
-                    if not queued and error is None and success_callback is not None:
+                    if error is None and success_callback is not None:
                         success_callback(result)
                 except Exception as callback_error:
                     error = callback_error
@@ -134,6 +153,10 @@ class OperationControllerMixin:
         self._operator_attempted: set[tuple[str, ...]] = set()
         self._control_denied = False
         self.action_error = ""
+        self._probe = ""
+        self._report = None
+        self._probe_generation = 0
+        self._pings: dict[str, RecentPing] = {}
         self.operation_coordinator = OperationCoordinator(executor, dispatch)
         self.operation_coordinator.set_done_handler(self._operation_finished)
 
@@ -157,7 +180,109 @@ class OperationControllerMixin:
                           operation=self.operation_coordinator.state.name, settings=self.settings,
                           secrets_available=self.secrets.available, has_key=bool(self.auth_key),
                           autostart=autostart_enabled(), current=self.operation_coordinator.observation_current,
-                          control_required=self.control_required, action_error=self.action_error)
+                          control_required=self.control_required, action_error=self.action_error,
+                          probe=self._probe, pings={key: ping.result.label for key, ping in self._pings.items()})
+
+    def _apply_snapshot(self, snapshot: Snapshot) -> None:
+        previous = getattr(self, "snapshot", None)
+        self.snapshot = snapshot
+        if (previous is None or previous.network_id != snapshot.network_id
+                or previous.profile_id != snapshot.profile_id or previous.backend_state != snapshot.backend_state
+                or previous.exit_node_id != snapshot.exit_node_id or previous.exit_node_online != snapshot.exit_node_online
+                or previous.error_kind != snapshot.error_kind or previous.connected != snapshot.connected):
+            self._probe_generation += 1
+            self._pings.clear()
+            if self._report is not None:
+                self._report.close()
+                self._report = None
+        if self._probe.startswith(("ping:", "tunnel:")):
+            peer_id = self._probe.partition(":")[2]
+            peer = snapshot.peer(peer_id)
+            old = previous.peer(peer_id) if previous else None
+            if not peer or not old or peer.ping_ip != old.ping_ip:
+                self._probe_generation += 1
+        if self._pings:
+            now = time.monotonic()
+            self._pings = {d.id: ping for d in snapshot.devices
+                           if (ping := self._pings.get(d.id)) and ping.expires > now and d.ping_ip == ping.address}
+
+    def _show_peer(self, peer_id: str) -> None:
+        peer = self.snapshot.peer(peer_id)
+        if not peer or not self.operation_coordinator.observation_current:
+            return
+        stats = peer.stats
+        connected = self.snapshot.connected
+        rows = [
+            ("Device", peer.name), ("OS", peer.os), ("Hostname", peer.hostname), ("MagicDNS", peer.dns_name),
+            ("Tailscale IPs", ", ".join(peer.ips)), ("Recent path", stats.route if connected else "Inactive"),
+            ("Session", stats.protocol if connected else ""),
+            ("Last session", stats.last_protocol if not stats.protocol or not connected else ""),
+            ("Last handshake", stats.handshake or "Unknown"),
+            ("Received", stats.received), ("Sent", stats.sent),
+        ]
+        if ping := self._pings.get(peer_id):
+            rows.append(("Last ping", ping.result.label))
+        self.show_report("Connection details", "\n".join(f"{key}: {value}" for key, value in rows if value))
+
+    def _probe_action(self, command: str, args: tuple) -> None:
+        coordinator = self.operation_coordinator
+        if self._probe or not coordinator.observation_current:
+            return
+        snapshot = self.snapshot
+        epoch, generation = coordinator.mutation_epoch, self._probe_generation
+        key = command
+        if command in {"ping", "tunnel"}:
+            peer_id, address = args
+            peer = snapshot.peer(peer_id)
+            if not snapshot.connected or not peer or not address or peer.ping_ip != address:
+                return
+            key = command + ":" + peer_id
+            if command == "tunnel":
+                if peer_id != snapshot.exit_node_id:
+                    return
+                function = partial(self.cli.ping, address, tunnel=True)
+            else:
+                self._pings.pop(peer_id, None)
+                function = partial(self.cli.ping, address)
+        elif command == "internet":
+            if not snapshot.exit_node_active or args != (snapshot.exit_node_id,) or not self.confirm_internet_check():
+                return
+            # A native confirmation can run a nested event loop.
+            if (self._probe or epoch != coordinator.mutation_epoch or generation != self._probe_generation
+                    or not coordinator.observation_current):
+                return
+            function = partial(self.cli.check_exit_internet, snapshot)
+        else:
+            function = self.cli.netcheck
+
+        def finish(completed: Future) -> None:
+            self._probe = ""
+            if coordinator._shutdown:
+                return
+            try:
+                if epoch != coordinator.mutation_epoch or generation != self._probe_generation:
+                    return
+                result = completed.result()
+                if command == "ping":
+                    self._pings[peer_id] = RecentPing(address, result, time.monotonic() + 60)
+                    self.notify("TailTray", f"{peer.name} · {result.label}")
+                elif command == "tunnel":
+                    self.notify("TailTray", f"Tunnel to {peer.name} replied in {result.latency}")
+                    self.refresh()
+                elif command == "internet":
+                    self.show_report("Internet check", "TLS connection to 1.1.1.1 succeeded through tailscale0.")
+                else:
+                    self.show_report("Network diagnostics", result)
+            except Exception as exc:
+                self.notify("TailTray", f"Diagnostic failed: {exc}")
+            finally:
+                self._render_menu()
+
+        # One read-only worker alongside the status poll and mutation slots.
+        # It must never own the connection button or delay a Disconnect.
+        future = coordinator.executor.submit(function)
+        self._probe = key
+        future.add_done_callback(lambda done: coordinator.dispatch(lambda: finish(done)))
 
     @property
     def control_required(self) -> bool:
@@ -223,15 +348,26 @@ class OperationControllerMixin:
                     if command == "profile":
                         self.switch_tailnet(args[0])
                     else:
-                        self._action("Exit node change", lambda: self.cli.set_exit_node(args[0]))
+                        self._change_exit_node(args[0])
+            elif command == "resume-exit":
+                if (self.operation_coordinator.observation_current and not self.control_required
+                        and self.snapshot.profile_id == args[0]):
+                    self._action("Resume exit node", partial(self.cli.resume_exit_node, *args))
             elif command == "preference":
                 self._action("Preference change", lambda: self.cli.set_preference(args[0], checked))
             elif command == "copy":
                 self.copy_address(*args)
+            elif command == "refresh":
+                self.cli.invalidate_metadata()
+                self.refresh()
+            elif command == "details":
+                self._show_peer(*args)
+            elif command in {"ping", "tunnel", "netcheck", "internet"}:
+                self._probe_action(command, args)
             else:
                 callbacks = {
                     "connect": self.connect_tailscale, "disconnect": self.disconnect_tailscale,
-                    "refresh": self.refresh, "quit": self.quit, "admin": self.open_admin_console,
+                    "quit": self.quit, "admin": self.open_admin_console,
                     "installation": self.open_installation_guide, "login": self.interactive_login,
                     "full-restart": self.confirm_full_restart, "start-service": self.start_service,
                     "grant-operator": self.grant_operator, "auth-key": self.prompt_auth_key,
@@ -248,13 +384,37 @@ class OperationControllerMixin:
             if not self.operation_coordinator._shutdown:
                 self._render_menu()
 
-    def _action(self, description: str, function: Callable[[], Any], *, on_success: Callable | None = None) -> bool:
-        started = self.operation_coordinator.submit(description, function, on_success=on_success)
+    def _change_exit_node(self, target: str) -> None:
+        if not self.operation_coordinator.observation_current or self.control_required:
+            return
+        profile = self.snapshot.profile_id
+        choice = self.snapshot.exit_choice_id(target or self.snapshot.configured_exit_node)
+
+        def remember(_result) -> None:
+            if not profile or not choice:
+                return
+            history = self.settings.setdefault("last_exit_nodes", {})
+            if history.get(profile) == choice:
+                return
+            history[profile] = choice
+            try:
+                self._save_settings(self.settings)
+            except OSError as exc:
+                self.notify("TailTray", f"Exit node changed but could not save the shortcut: {exc}")
+
+        self._action("Exit node change", lambda: self.cli.set_exit_node(target), on_success=remember,
+                     keep_success_on_disconnect=True)
+
+    def _action(self, description: str, function: Callable[[], Any], *, on_success: Callable | None = None,
+                keep_success_on_disconnect: bool = False) -> bool:
+        started = self.operation_coordinator.submit(description, function, on_success=on_success,
+                                                    keep_success_on_disconnect=keep_success_on_disconnect)
         if hasattr(self, "_render_menu"):
             self._render_menu()
         return started
 
     def _operation_finished(self, description: str, succeeded: bool, result: Any, error: Exception | None) -> None:
+        self._pings.clear()
         if error is not None:
             self.action_error = f"{description} failed: {error}"
             if isinstance(error, TailscaleError) and error.kind == "permission":

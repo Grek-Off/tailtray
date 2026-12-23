@@ -18,6 +18,7 @@ from PySide6.QtDBus import QDBusConnection
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from tailtray.core import Device, ExitNode, Profile, Snapshot, TailscaleError
+from tailtray.diagnostics import PingResult
 from tailtray.status_notifier import MenuOnlyStatusNotifier, qt_status_notifier_connection_name
 from test_state_integration import StateIntegrationTests
 
@@ -192,6 +193,25 @@ def run_probe():
                 _item_id, props = find(f"{selected} — same@login")
                 assert props.get("toggle-state") == 1, "observed tailnet was not selected"
         controller.cli.begin_interactive_login.assert_not_called()
+        # A probe changes labels, never membership or connection controls.
+        controller.refresh()
+        test.reply(test.online_snapshot())
+        ping_id, _ = find("Ping")
+        find("Details · Direct · Hybrid PQ…")
+        QApplication.processEvents()
+        signals.menu_changes = 0
+        with patch.object(controller, "notify") as notify:
+            call("Event", ping_id, "clicked", "<0>", "uint32 0")
+            deadline = time.monotonic() + 1
+            while not controller.executor.pending and time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(.005)
+            assert controller.executor.pending, "ping click did not dispatch"
+            assert find("Disconnect")[1].get("enabled", True)
+            test.finish_command(result=PingResult("24 ms", "Direct"))
+            notify.assert_called_once()
+            find("Ping · Last: 24 ms · Direct")
+            assert signals.menu_changes == 0, "a latency update invalidated the entire menu"
         # An operator prompt cancelled on startup must not freeze the imported
         # menu. Retry and subsequent sign-in travel through real D-Bus events.
         user = controller.local_user

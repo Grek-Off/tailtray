@@ -8,6 +8,13 @@ from tailtray.settings import autostart_enabled, load_settings, save_settings, s
 
 
 class SettingsTests(unittest.TestCase):
+    def test_exit_shortcuts_are_strings_scoped_to_profile_ids(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}):
+            save_settings({"last_exit_nodes": {"p": "node", "q": "auto:any", "bad": [], "": "other"}})
+            self.assertEqual(load_settings()["last_exit_nodes"], {"p": "node", "q": "auto:any"})
+            save_settings({"last_exit_nodes": "invalid"})
+            self.assertNotIn("last_exit_nodes", load_settings())
+
     def test_auth_key_profile_binding_round_trips_without_the_secret(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}):
             save_settings({"automatic_login": True, "auth_key_profile": "p1"})

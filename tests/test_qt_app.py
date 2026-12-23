@@ -118,6 +118,28 @@ class QtMenuTests(unittest.TestCase):
         self.assertIs(renderer.menu.actions()[0].menu(), submenu)
         self.assertIs(submenu.actions()[0], old_action)
 
+    def test_identical_model_skips_submenus_but_still_restores_native_toggle(self):
+        renderer = QtMenu(Mock())
+        self.addCleanup(renderer.menu.deleteLater)
+        model = (Entry("options", "Options", children=(Entry("pref", "DNS", "preference", checked=True),)),)
+        renderer.update(model)
+        action = renderer.menu.actions()[0].menu().actions()[0]
+        with patch.object(renderer, "_sync", wraps=renderer._sync) as sync:
+            self.assertFalse(renderer.update(model))
+            self.assertEqual(sync.call_count, 1)
+        action.trigger()
+        self.assertFalse(action.isChecked())
+        self.assertFalse(renderer.update(model))
+        self.assertTrue(action.isChecked())
+        renderer.activate.assert_called_once()
+
+    def test_reordering_with_removals_and_multiple_new_items(self):
+        renderer = QtMenu(Mock())
+        self.addCleanup(renderer.menu.deleteLater)
+        for order in ("abcd", "edfac", "fedca", "edf", "aefdg", "gdefa", ""):
+            renderer.update(tuple(Entry(key, key) for key in order))
+            self.assertEqual([item.objectName() for item in renderer.menu.actions()], list(order))
+
     def test_manual_disconnect_disables_reconnect_intent(self):
         controller = TailTrayQtApp.__new__(TailTrayQtApp)
         controller.settings = {"automatic_reconnect": True, "want_connected": True}

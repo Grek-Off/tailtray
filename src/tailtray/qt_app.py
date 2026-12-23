@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -30,7 +30,7 @@ from .core import (
     privileged_restart_service_command,
     privileged_start_service_command,
 )
-from .controller import OperationControllerMixin
+from .controller import INTERNET_CHECK_PROMPT, OperationControllerMixin
 from .secrets import AuthKeyStore
 from .settings import load_settings, save_settings, set_autostart
 from .status_notifier import MenuOnlyStatusNotifier
@@ -63,7 +63,7 @@ class TailTrayQtApp(OperationControllerMixin, QObject):
         self.secrets = AuthKeyStore()
         self.auth_key = self._load_auth_key()
         self.settings = load_settings()
-        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tailtray")
+        self.executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="tailtray")
         self.snapshot = Snapshot()
         self.refresh_running = False
         self.login_token = ""
@@ -176,7 +176,7 @@ class TailTrayQtApp(OperationControllerMixin, QObject):
             snapshot = future.result()
         except Exception as exc:  # defensive: keep the tray alive
             snapshot = Snapshot(error=str(exc), error_kind="command")
-        self.snapshot = snapshot
+        self._apply_snapshot(snapshot)
         self._update_indicator()
         self._render_menu()
         self._maybe_prepare_control()
@@ -234,6 +234,30 @@ class TailTrayQtApp(OperationControllerMixin, QObject):
         clipboard = QApplication.clipboard()
         clipboard.setText(address)
         self.notify("TailTray", f"Copied {device_name}: {address}")
+
+    def show_report(self, title: str, text: str) -> None:
+        if self._report is not None:
+            self._report.close()
+        dialog = QDialog()
+        dialog.setWindowTitle(f"TailTray — {title}")
+        layout = QVBoxLayout(dialog)
+        label = QLabel()
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        label.setText(text)
+        layout.addWidget(label)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.close)
+        layout.addWidget(buttons)
+        self._report = dialog
+        dialog.show()
+
+    @staticmethod
+    def confirm_internet_check() -> bool:
+        answer = QMessageBox.question(None, "Test internet on tailscale0?", INTERNET_CHECK_PROMPT,
+                                      QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Ok,
+                                      QMessageBox.StandardButton.Cancel)
+        return answer == QMessageBox.StandardButton.Ok
 
     @staticmethod
     def open_installation_guide() -> None:

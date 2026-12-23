@@ -9,6 +9,7 @@ models.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,8 @@ import tempfile
 from threading import Lock
 import time
 from typing import Any, Callable, Mapping, Optional, Sequence
+
+from .diagnostics import PeerStats, PingResult, network_report, parse_ping, check_tunnel_tls
 
 
 # Accept the CLI's authentication prompt / standalone URL, not a documentation
@@ -92,6 +95,19 @@ class Device:
     online: bool = False
     os: str = ""
     is_self: bool = False
+    hostname: str = ""
+    dns_name: str = ""
+    stats: PeerStats = PeerStats()
+
+    @property
+    def ping_ip(self) -> str:
+        if not self.is_self:
+            for address in self.ips:
+                try:
+                    return str(ip_address(address))
+                except ValueError:
+                    continue
+        return ""
 
     @property
     def label(self) -> str:
@@ -120,6 +136,38 @@ class Snapshot:
     self_online: Optional[bool] = None
     control_error: str = ""
     control_error_kind: str = ""
+
+    @property
+    def profile_id(self) -> str:
+        return next((profile.id for profile in self.profiles if profile.selected), "")
+
+    @property
+    def network_id(self) -> tuple[str, str]:
+        return self.tailnet, next((d.id for d in self.devices if d.is_self), "")
+
+    def peer(self, peer_id: str) -> Device | None:
+        return next((d for d in self.devices if d.id == peer_id and not d.is_self), None)
+
+    def exit_choice_id(self, target: str | None) -> str:
+        """Resolve a preference to a stable ID, never save a reusable IP."""
+        if target == "auto:any":
+            return target
+        if not target:
+            return self.exit_node_id if target is None else ""
+        for node in self.exit_nodes:
+            if target in (node.target, node.id):
+                return node.id
+        by_name = [node.id for node in self.exit_nodes if node.name == target]
+        return by_name[0] if len(by_name) == 1 else ""
+
+    def resume_exit(self, choice: str) -> tuple[str, str] | None:
+        """Offer only a choice still available in this exact local profile."""
+        if not choice or not self.profile_id or self.configured_exit_node != "" or self.exit_node_id:
+            return None
+        if choice == "auto:any":
+            return "Automatic", choice
+        return next(((node.name, node.target) for node in self.exit_nodes
+                     if node.id and node.id == choice and node.online), None)
 
     @property
     def operator_user(self) -> str | None:
@@ -409,6 +457,8 @@ def parse_status(payload: Mapping[str, Any], *, profiles: tuple[Profile, ...] = 
                 online=payload.get("BackendState") == "Running",
                 os=str(self_node.get("OS") or ""),
                 is_self=True,
+                hostname=str(self_node.get("HostName") or "").rstrip("."),
+                dns_name=str(self_node.get("DNSName") or "").rstrip("."),
             )
         )
     nodes: list[ExitNode] = []
@@ -423,6 +473,9 @@ def parse_status(payload: Mapping[str, Any], *, profiles: tuple[Profile, ...] = 
                 ips=tuple(str(ip) for ip in peer_ips),
                 online=bool(peer.get("Online")),
                 os=str(peer.get("OS") or ""),
+                hostname=str(peer.get("HostName") or "").rstrip("."),
+                dns_name=peer_dns_name,
+                stats=PeerStats.from_status(peer),
             )
         )
         if not peer.get("ExitNodeOption"):
@@ -457,7 +510,7 @@ def parse_status(payload: Mapping[str, Any], *, profiles: tuple[Profile, ...] = 
         devices=tuple(devices),
         exit_nodes=tuple(nodes),
         exit_node_id=selected_id,
-        exit_node_online=bool(exit_status["Online"]) if selected_id and "Online" in exit_status else None,
+        exit_node_online=exit_status["Online"] if selected_id and isinstance(exit_status.get("Online"), bool) else None,
         preferences=preferences or {},
         self_online=self_online,
     )
@@ -498,7 +551,8 @@ class TailscaleCLI:
         self._profiles_cache: tuple[float, tuple[Profile, ...], tuple[str, ...]] | None = None
         self._preferences_cache: tuple[float, Mapping[str, Any], tuple[str, ...]] | None = None
 
-    def _invalidate_metadata(self) -> None:
+    def invalidate_metadata(self) -> None:
+        """Make the next poll read profiles and preferences even inside their TTL."""
         with self._metadata_lock:
             self._metadata_epoch += 1
             self._profiles_cache = None
@@ -520,23 +574,61 @@ class TailscaleCLI:
             raise TailscaleError(detail or "Tailscale command failed", kind=_classify_error(detail), returncode=result.returncode)
         return result
 
-    def snapshot(self) -> Snapshot:
+    def _status(self) -> Mapping[str, Any]:
+        payload = _json(self._run(["status", "--json"], timeout=8), "tailscale status")
+        if not isinstance(payload, Mapping):
+            raise TailscaleError("tailscale status returned an unexpected value", kind="protocol")
+        return payload
+
+    def ping(self, address: str, *, tunnel: bool = False) -> PingResult:
+        # A relay response is success. By default ping exits nonzero if it
+        # doesn't get a direct path, even if every packet was answered.
+        target = str(ip_address(address))
+        flags = ["--tsmp", "--c=2", "--timeout=3s"] if tunnel else ["--c=3", "--timeout=2s", "--until-direct=false"]
+        result = self._run(["ping", *flags, target], timeout=12)
         try:
-            status_payload = _json(self._run(["status", "--json"], timeout=8), "tailscale status")
-            if not isinstance(status_payload, Mapping):
-                raise TailscaleError("tailscale status returned an unexpected value", kind="protocol")
-            context = self._status_context(status_payload)
-            now = time.monotonic()
+            return parse_ping(result.stdout)
+        except ValueError as exc:
+            raise TailscaleError(str(exc), kind="protocol") from exc
+
+    def netcheck(self) -> str:
+        payload = _json(self._run(["netcheck", "--format=json"], timeout=20), "tailscale netcheck")
+        if not isinstance(payload, Mapping) or not any(k in payload for k in ("UDP", "IPv4", "IPv6")):
+            raise TailscaleError("Unexpected network diagnostic response", kind="protocol")
+        return network_report(payload)
+
+    def check_exit_internet(self, expected: Snapshot) -> None:
+        def verify_exit() -> None:
+            payload = self._status()
+            status = parse_status(payload)
+            if (not status.exit_node_active or status.exit_node_id != expected.exit_node_id
+                    or status.network_id != expected.network_id):
+                raise TailscaleError("The active exit node changed or is unavailable")
+            if payload.get("TUN") is not True:
+                raise TailscaleError("Internet check requires the tailscale0 network interface")
+
+        verify_exit()
+        check_tunnel_tls()
+        verify_exit()
+
+    def snapshot(self, *, fresh_metadata: bool = False) -> Snapshot:
+        try:
             with self._metadata_lock:
                 metadata_epoch = self._metadata_epoch
                 profile_cache = self._profiles_cache
                 preference_cache = self._preferences_cache
+            status_payload = self._status()
+            context = self._status_context(status_payload)
+            exit_status = status_payload.get("ExitNodeStatus")
+            exit_id = str(exit_status.get("ID") or "") if isinstance(exit_status, Mapping) else ""
+            pref_context = (*context, exit_id)
+            now = time.monotonic()
             profiles: tuple[Profile, ...] = ()
             preferences: Mapping[str, Any] = {}
             control_error = ""
             control_error_kind = ""
             profile_cache_fresh = (
-                profile_cache
+                not fresh_metadata and profile_cache
                 and now - profile_cache[0] < self._metadata_ttl
                 and profile_cache[2] == context
             )
@@ -554,9 +646,9 @@ class TailscaleCLI:
                     pass
 
             preference_cache_fresh = (
-                preference_cache
+                not fresh_metadata and preference_cache
                 and now - preference_cache[0] < self._metadata_ttl
-                and preference_cache[2] == context
+                and preference_cache[2] == pref_context
             )
             if preference_cache_fresh:
                 preferences = preference_cache[1]
@@ -569,7 +661,7 @@ class TailscaleCLI:
                             preferences = decoded
                             with self._metadata_lock:
                                 if self._metadata_epoch == metadata_epoch:
-                                    self._preferences_cache = (now, preferences, context)
+                                    self._preferences_cache = (now, preferences, pref_context)
                 except TailscaleError as exc:
                     control_error, control_error_kind = str(exc), exc.kind
                 except json.JSONDecodeError:
@@ -586,7 +678,7 @@ class TailscaleCLI:
         try:
             self._run(["up"], timeout=25)
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def grant_operator(self, username: str) -> None:
         """Acquire only local daemon control; do not change the VPN/login state."""
@@ -608,13 +700,13 @@ class TailscaleCLI:
         finally:
             # A successful pkexec must be verified with fresh prefs, not the
             # previous 30-second cache. Failures can also change daemon state.
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def disconnect(self) -> None:
         try:
             self._run(["down"])
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def wait_for_daemon(self, timeout: float = 20.0) -> None:
         deadline = time.monotonic() + timeout
@@ -643,11 +735,21 @@ class TailscaleCLI:
         self.wait_for_daemon()
         self.connect()
 
+    def resume_exit_node(self, profile_id: str, choice: str, target: str) -> None:
+        # A profile or a stopped preference can change outside the tray with
+        # no change to status. Never write a shortcut from cached metadata.
+        actual = self.snapshot(fresh_metadata=True)
+        resume = actual.resume_exit(choice)
+        if actual.profile_id != profile_id or not resume or resume[1] != target:
+            self.invalidate_metadata()
+            raise TailscaleError("Profile or exit selection changed or could not be verified. Check the exit menu.")
+        self.set_exit_node(target)
+
     def set_exit_node(self, target: str) -> None:
         try:
             self._run(["set", f"--exit-node={target}"])
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def set_preference(self, name: str, enabled: bool) -> None:
         if name not in self.SAFE_BOOLEAN_PREFS:
@@ -655,7 +757,7 @@ class TailscaleCLI:
         try:
             self._run(["set", f"--{name}={'true' if enabled else 'false'}"])
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def switch_profile(self, profile_id: str) -> None:
         if not profile_id:
@@ -663,7 +765,7 @@ class TailscaleCLI:
         try:
             self._run(["switch", profile_id], timeout=30)
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def begin_interactive_login(self) -> str:
         """Add a new profile. Existing NeedsLogin recovery uses bare up."""
@@ -697,7 +799,7 @@ class TailscaleCLI:
                 raise TailscaleError(detail or "Could not start sign-in", kind=_classify_error(detail), returncode=result.returncode)
             return ""
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
 
     def login_with_auth_key(self, auth_key: str) -> None:
         if not auth_key.startswith("tskey-"):
@@ -713,7 +815,7 @@ class TailscaleCLI:
                 handle.write("\n")
             self._run(["login", f"--auth-key=file:{path}", "--timeout=30s"], timeout=35)
         finally:
-            self._invalidate_metadata()
+            self.invalidate_metadata()
             path.unlink(missing_ok=True)
 
 

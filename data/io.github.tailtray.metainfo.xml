@@ -5,16 +5,28 @@
   <summary>Native Linux tray controller for Tailscale</summary>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
+  <url type="homepage">https://github.com/Grek-Off/tailtray</url>
+  <url type="bugtracker">https://github.com/Grek-Off/tailtray/issues</url>
+  <developer id="io.github.grek-off">
+    <name>TailTray contributors</name>
+  </developer>
   <description>
     <p>
       TailTray controls the official Tailscale daemon from a compact native
       system tray menu. It supports connection state, account switching, exit
-      nodes, common preferences, and secure automatic sign-in.
+      nodes, peer and network diagnostics, common preferences, and secure
+      automatic sign-in.
     </p>
   </description>
   <launchable type="desktop-id">io.github.tailtray.desktop</launchable>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.0" date="2026-12-23">
+      <description>
+        <p>Inspect peer connections, test the network and restore the last
+        exit node for each profile from the tray.</p>
+      </description>
+    </release>
     <release version="0.1.7" date="2026-11-30" />
     <release version="0.1.6" date="2026-10-10" />
     <release version="0.1.5" date="2026-10-09" />
