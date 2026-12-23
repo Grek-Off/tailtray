@@ -24,7 +24,7 @@ from .core import (
     privileged_restart_service_command,
     privileged_start_service_command,
 )
-from .controller import OperationControllerMixin
+from .controller import INTERNET_CHECK_PROMPT, OperationControllerMixin
 from .secrets import AuthKeyStore
 from .settings import load_settings, save_settings, set_autostart
 from .gtk_menu import GtkMenu
@@ -49,7 +49,7 @@ class TailTrayApp(OperationControllerMixin):
         self.secrets = AuthKeyStore()
         self.auth_key = self._load_auth_key()
         self.settings = load_settings()
-        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tailtray")
+        self.executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="tailtray")
         self.snapshot = Snapshot()
         self.refresh_running = False
         self.login_token = ""
@@ -136,7 +136,7 @@ class TailTrayApp(OperationControllerMixin):
             snapshot = future.result()
         except Exception as exc:  # defensive: keep the tray alive
             snapshot = Snapshot(error=str(exc), error_kind="command")
-        self.snapshot = snapshot
+        self._apply_snapshot(snapshot)
         self._update_indicator()
         self._render_menu()
         self._maybe_prepare_control()
@@ -192,6 +192,27 @@ class TailTrayApp(OperationControllerMixin):
     def copy_address(self, address: str, device_name: str) -> None:
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(address, -1)
         self.notify("TailTray", f"Copied {device_name}: {address}")
+
+    def show_report(self, title: str, text: str) -> None:
+        if self._report is not None:
+            self._report.close()
+        dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.CLOSE, text=title)
+        dialog.format_secondary_text(text)
+        dialog.connect("response", lambda window, _response: window.destroy())
+        dialog.connect("destroy", lambda window: setattr(self, "_report", None))
+        self._report = dialog
+        dialog.show_all()
+
+    @staticmethod
+    def confirm_internet_check() -> bool:
+        dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.CANCEL,
+                                   text="Test internet via exit node?")
+        dialog.format_secondary_text(INTERNET_CHECK_PROMPT)
+        dialog.add_button("Test connection", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        response = dialog.run()
+        dialog.destroy()
+        return response == Gtk.ResponseType.OK
 
     @staticmethod
     def open_installation_guide() -> None:
