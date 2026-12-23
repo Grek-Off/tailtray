@@ -204,6 +204,68 @@ class StateIntegrationTests(unittest.TestCase):
             self.action("internet").trigger()
             self.assertEqual(app.executor.pending, [])
 
+    def test_tunnel_test_checks_wireguard_and_never_changes_route(self):
+        app = self.controller
+        self.reply(self.online_snapshot())
+        with patch.object(app, "notify") as notify:
+            self.action("tunnel").trigger()
+            self.finish_command(result=PingResult("32 ms", "TSMP"))()
+            app.cli.ping.assert_called_once_with("100.64.0.2", tunnel=True)
+            notify.assert_called_once_with("TailTray", "Tunnel to router replied in 32 ms")
+            self.assertEqual(app.executor.pending[0][0], app.cli.snapshot)
+            app.cli.set_exit_node.assert_not_called()
+            app.cli.disconnect.assert_not_called()
+
+    def test_none_and_resume_remember_stable_exit_only_for_same_profile(self):
+        app = self.controller
+        node = ExitNode("router", "home router", "100.64.0.2", online=True)
+        snapshot = replace(self.online_snapshot(), exit_nodes=(node,), profiles=(Profile("p", "me", selected=True),))
+        self.reply(snapshot)
+        with patch("tailtray.qt_app.save_settings") as save:
+            self.action("none").trigger()
+            self.finish_command()()
+            app.cli.set_exit_node.assert_called_once_with("")
+            self.assertEqual(app.settings["last_exit_nodes"], {"p": "router"})
+            save.assert_called_once()
+            disabled = replace(snapshot, preferences={"exit-node": ""}, exit_node_id="", exit_node_online=None)
+            for unavailable in (replace(disabled, profiles=()), replace(disabled, profiles=(Profile("b", "me", selected=True),)),
+                                replace(disabled, exit_nodes=(replace(node, online=False),)),
+                                replace(disabled, exit_nodes=(replace(node, id="recycled"),)),
+                                replace(disabled, preferences={})):
+                app.refresh()
+                self.reply(unavailable)
+                self.assertIsNone(self.action("resume-exit"))
+            app.refresh()
+            self.reply(replace(disabled, exit_nodes=(replace(node, target="100.64.0.3"),)))
+            shortcut = self.action("resume-exit")
+            self.assertEqual(shortcut.text(), "Resume home router")
+            shortcut.trigger()
+            self.finish_command()()
+            app.cli.set_exit_node.assert_called_with("100.64.0.3")
+            app.cli.connect.assert_not_called()
+
+    def test_failed_change_preserves_history_and_automatic_resumes_as_automatic(self):
+        app = self.controller
+        app.settings["last_exit_nodes"] = {"p": "old"}
+        snapshot = replace(self.online_snapshot(), preferences={"exit-node": "auto:any"},
+                           profiles=(Profile("p", "me", selected=True),))
+        self.reply(snapshot)
+        with patch.object(app, "notify"), patch("tailtray.qt_app.save_settings") as save:
+            self.action("none").trigger()
+            self.finish_command(error=TailscaleError("failed"))
+            self.assertEqual(app.settings["last_exit_nodes"], {"p": "old"})
+            save.assert_not_called()
+            app.refresh()
+            self.reply(snapshot)
+            self.action("none").trigger()
+            self.finish_command()
+            self.assertEqual(app.settings["last_exit_nodes"], {"p": "auto:any"})
+            app.refresh()
+            self.reply(replace(snapshot, preferences={"exit-node": ""}, exit_node_id="", exit_node_online=None))
+            self.action("resume-exit").trigger()
+            self.finish_command()()
+            app.cli.set_exit_node.assert_called_once_with("auto:any")
+
     def test_failed_disconnect_and_connect_release_busy_and_restore_action(self):
         self.reply(Snapshot(backend_state="Running", self_online=True))
         with patch("tailtray.qt_app.save_settings"), patch.object(self.controller, "notify") as notify:

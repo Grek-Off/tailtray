@@ -256,28 +256,30 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(preference_value(snapshot.preferences, "accept-dns"))
         self.assertEqual(calls[0], ("tailscale", "status", "--json"))
 
-    def test_optional_snapshot_failures_keep_primary_status_and_fresh_metadata(self):
+    def test_external_exit_change_refreshes_preferences_without_refetching_profiles(self):
         calls = []
+        status = dict(STATUS)
 
         def runner(argv, timeout):
-            calls.append(tuple(argv))
-            if argv[1:3] == ["status", "--json"]:
-                return CommandResult(json.dumps(STATUS), "", 0)
-            if argv[1:4] == ["switch", "--list", "--json"]:
-                return CommandResult("", "network unavailable", 1)
-            if argv[1:4] == ["get", "--json", "all"]:
-                return CommandResult("", "permission denied", 1)
+            calls.append(argv[1])
+            if argv[1] == "status":
+                return CommandResult(json.dumps(status))
+            if argv[1] == "switch":
+                return CommandResult('[{"id":"p1","selected":true}]')
+            if argv[1] == "get":
+                value = "auto:any" if status.get("ExitNodeStatus") else ""
+                return CommandResult(json.dumps({"exit-node": value}))
             self.fail(str(argv))
 
         cli = TailscaleCLI(runner=runner)
-        cli._profiles_cache = (0, parse_profiles([{"id": "p1", "account": "me"}]), ("fedora", "example.com"))
-        cli._preferences_cache = (0, {"accept-dns": True}, ("fedora", "example.com"))
         with patch("tailtray.core.time.monotonic", return_value=10):
-            snapshot = cli.snapshot()
-        self.assertTrue(snapshot.connected)
-        self.assertEqual(snapshot.profiles[0].id, "p1")
-        self.assertTrue(preference_value(snapshot.preferences, "accept-dns"))
-        self.assertEqual(snapshot.error, "")
+            self.assertEqual(cli.snapshot().configured_exit_node, "auto:any")
+            self.assertTrue(cli.snapshot().exit_node_active)
+            status.pop("ExitNodeStatus")
+            disabled = cli.snapshot()
+            self.assertEqual(disabled.exit_node_state, "none")
+            self.assertEqual(disabled.profile_id, "p1")
+        self.assertEqual(calls, ["status", "switch", "get", "status", "status", "get"])
 
     def test_optional_metadata_cache_is_not_reused_for_another_profile(self):
         payload = json.loads(json.dumps(STATUS))

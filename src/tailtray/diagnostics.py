@@ -103,7 +103,9 @@ def parse_ping(output: str) -> PingResult:
         if not match:
             continue
         via, latency, unit = match.groups()
-        if via.startswith("DERP("):
+        if via == "TSMP":
+            route = "TSMP"
+        elif via.startswith("DERP("):
             route = "DERP"
         elif via.startswith("peer-relay("):
             route = "Peer relay"

@@ -9,6 +9,7 @@ import shutil
 
 
 APP_ID = "io.github.tailtray"
+Settings = dict[str, bool | str | dict[str, str]]
 
 
 def config_home() -> Path:
@@ -19,8 +20,8 @@ def config_path() -> Path:
     return config_home() / "tailtray" / "config.json"
 
 
-def load_settings() -> dict[str, bool | str]:
-    defaults: dict[str, bool | str] = {
+def load_settings() -> Settings:
+    defaults: Settings = {
         "automatic_login": True,
         "automatic_reconnect": True,
         "want_connected": True,
@@ -35,10 +36,14 @@ def load_settings() -> dict[str, bool | str]:
                 defaults[key] = payload[key]
         if isinstance(payload.get("auth_key_profile"), str):
             defaults["auth_key_profile"] = payload["auth_key_profile"]
+        history = payload.get("last_exit_nodes")
+        if isinstance(history, dict):
+            defaults["last_exit_nodes"] = {key: value for key, value in history.items()
+                                           if key and isinstance(value, str) and value}
     return defaults
 
 
-def save_settings(settings: dict[str, bool | str]) -> None:
+def save_settings(settings: Settings) -> None:
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")

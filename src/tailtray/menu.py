@@ -143,11 +143,18 @@ def build_menu(snapshot: Snapshot, *, status: str, busy: bool, operation: str | 
         if peer:
             exit_checks.extend(_peer_checks(peer, connected=connected, ready=ready, probe=probe,
                                             last_ping=pings.get(peer.id, ""), prefix="exit-"))
+            exit_checks.append(Entry("tunnel", "Testing tunnel…" if probe.startswith("tunnel:") else "Test tunnel",
+                                     "tunnel", (peer.id, peer.ping_ip),
+                                     enabled=connected and bool(peer.ping_ip) and not probe))
         exit_checks.extend((
             Entry("internet", "Testing internet…" if probe == "internet" else "Test internet via exit node…",
                   "internet", (s.exit_node_id,), enabled=ready and s.exit_node_active and not probe),
             Entry("sep-exit-checks", separator=True),
         ))
+    resume = s.resume_exit(settings)
+    if resume:
+        exit_checks.append(Entry("resume-exit", f"Resume {resume[0]}", "resume-exit",
+                                 (s.profile_id, resume[1]), enabled=editable))
     exit_nodes = (
         *exit_checks,
         Entry("none", "None", "exit-node", ("",), enabled=editable,
@@ -171,7 +178,7 @@ def build_menu(snapshot: Snapshot, *, status: str, busy: bool, operation: str | 
         Entry("profiles", f"Tailnet: {s.tailnet or (selected_profile.tailnet if selected_profile else '') or 'select'}",
               enabled=editable, children=tailnets),
         Entry("devices", f"Devices ({len(devices)}){suffix}", enabled=bool(devices), children=devices),
-        Entry("exit-nodes", s.exit_node_label, enabled=editable or (ready and bool(exit_checks)), children=exit_nodes),
+        Entry("exit-nodes", s.exit_node_label, enabled=editable or (ready and bool(s.exit_node_id)), children=exit_nodes),
         Entry("sep-more", separator=True),
         Entry("more", "More", children=more),
         Entry("quit", "Quit TailTray", "quit"),

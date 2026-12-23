@@ -45,6 +45,11 @@ class PeerStatsTests(unittest.TestCase):
 
 
 class DiagnosticCommandsTests(unittest.TestCase):
+    def test_tunnel_probe_uses_tsmp(self):
+        runner = Mock(return_value=CommandResult("pong from router (100.64.0.1, 12345) via TSMP in 9ms"))
+        self.assertEqual(TailscaleCLI(runner=runner).ping("100.64.0.1", tunnel=True), PingResult("9 ms", "TSMP"))
+        runner.assert_called_once_with(["tailscale", "ping", "--tsmp", "--c=2", "--timeout=3s", "100.64.0.1"], 12)
+
     def test_ping_uses_last_reply_without_demanding_a_direct_route(self):
         first = "pong from peer (100.64.0.1) via DERP(fra) in 120ms\n"
         for via, expected in (("DERP(fra)", "DERP"), ("peer-relay(100.64.0.4:33:1)", "Peer relay"),

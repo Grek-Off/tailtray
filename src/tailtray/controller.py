@@ -191,8 +191,8 @@ class OperationControllerMixin:
             if self._report is not None:
                 self._report.close()
                 self._report = None
-        if self._probe.startswith("ping:"):
-            peer_id = self._probe.removeprefix("ping:")
+        if self._probe.startswith(("ping:", "tunnel:")):
+            peer_id = self._probe.partition(":")[2]
             peer = snapshot.peer(peer_id)
             old = previous.peer(peer_id) if previous else None
             if not peer or not old or peer.ping_ip != old.ping_ip:
@@ -227,14 +227,19 @@ class OperationControllerMixin:
         snapshot = self.snapshot
         epoch, generation = coordinator.mutation_epoch, self._probe_generation
         key = command
-        if command == "ping":
+        if command in {"ping", "tunnel"}:
             peer_id, address = args
             peer = snapshot.peer(peer_id)
             if not snapshot.connected or not peer or not address or peer.ping_ip != address:
                 return
-            key = "ping:" + peer_id
-            self._pings.pop(peer_id, None)
-            function = partial(self.cli.ping, address)
+            key = command + ":" + peer_id
+            if command == "tunnel":
+                if peer_id != snapshot.exit_node_id:
+                    return
+                function = partial(self.cli.ping, address, tunnel=True)
+            else:
+                self._pings.pop(peer_id, None)
+                function = partial(self.cli.ping, address)
         elif command == "internet":
             if not snapshot.exit_node_active or args != (snapshot.exit_node_id,) or not self.confirm_internet_check():
                 return
@@ -257,6 +262,9 @@ class OperationControllerMixin:
                 if command == "ping":
                     self._pings[peer_id] = RecentPing(address, result, time.monotonic() + 60)
                     self.notify("TailTray", f"{peer.name} · {result.label}")
+                elif command == "tunnel":
+                    self.notify("TailTray", f"Tunnel to {peer.name} replied in {result.latency}")
+                    self.refresh()
                 elif command == "internet":
                     self.show_report("Internet check", "TLS connection to 1.1.1.1 succeeded through tailscale0.")
                 else:
@@ -336,14 +344,18 @@ class OperationControllerMixin:
                     if command == "profile":
                         self.switch_tailnet(args[0])
                     else:
-                        self._action("Exit node change", lambda: self.cli.set_exit_node(args[0]))
+                        self._change_exit_node(args[0])
+            elif command == "resume-exit":
+                resume = self.snapshot.resume_exit(self.settings)
+                if resume and args == (self.snapshot.profile_id, resume[1]):
+                    self._change_exit_node(resume[1])
             elif command == "preference":
                 self._action("Preference change", lambda: self.cli.set_preference(args[0], checked))
             elif command == "copy":
                 self.copy_address(*args)
             elif command == "details":
                 self._show_peer(*args)
-            elif command in {"ping", "netcheck", "internet"}:
+            elif command in {"ping", "tunnel", "netcheck", "internet"}:
                 self._probe_action(command, args)
             else:
                 callbacks = {
@@ -364,6 +376,26 @@ class OperationControllerMixin:
         finally:
             if not self.operation_coordinator._shutdown:
                 self._render_menu()
+
+    def _change_exit_node(self, target: str) -> None:
+        if not self.operation_coordinator.observation_current or self.control_required:
+            return
+        profile = self.snapshot.profile_id
+        choice = self.snapshot.exit_choice_id(target or self.snapshot.configured_exit_node)
+
+        def remember(_result) -> None:
+            if not profile or not choice:
+                return
+            history = self.settings.setdefault("last_exit_nodes", {})
+            if history.get(profile) == choice:
+                return
+            history[profile] = choice
+            try:
+                self._save_settings(self.settings)
+            except OSError as exc:
+                self.notify("TailTray", f"Exit node changed but could not save the shortcut: {exc}")
+
+        self._action("Exit node change", lambda: self.cli.set_exit_node(target), on_success=remember)
 
     def _action(self, description: str, function: Callable[[], Any], *, on_success: Callable | None = None) -> bool:
         started = self.operation_coordinator.submit(description, function, on_success=on_success)

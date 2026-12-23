@@ -148,6 +148,25 @@ class Snapshot:
     def peer(self, peer_id: str) -> Device | None:
         return next((d for d in self.devices if d.id == peer_id and not d.is_self), None)
 
+    def exit_choice_id(self, target: str | None) -> str:
+        """Resolve a preference to a stable ID, never save a reusable IP."""
+        if target == "auto:any":
+            return target
+        if target:
+            return next((node.id for node in self.exit_nodes if target in (node.target, node.id)), "")
+        return self.exit_node_id
+
+    def resume_exit(self, settings: Mapping[str, Any]) -> tuple[str, str] | None:
+        """Offer only a choice still available in this exact local profile."""
+        if not self.profile_id or self.configured_exit_node != "" or self.exit_node_id:
+            return None
+        history = settings.get("last_exit_nodes")
+        choice = history.get(self.profile_id) if isinstance(history, Mapping) else None
+        if choice == "auto:any":
+            return "Automatic", choice
+        return next(((node.name, node.target) for node in self.exit_nodes
+                     if node.id and node.id == choice and node.online), None)
+
     @property
     def operator_user(self) -> str | None:
         value = self.preferences.get("operator")
@@ -489,7 +508,7 @@ def parse_status(payload: Mapping[str, Any], *, profiles: tuple[Profile, ...] = 
         devices=tuple(devices),
         exit_nodes=tuple(nodes),
         exit_node_id=selected_id,
-        exit_node_online=bool(exit_status["Online"]) if selected_id and "Online" in exit_status else None,
+        exit_node_online=exit_status["Online"] if selected_id and isinstance(exit_status.get("Online"), bool) else None,
         preferences=preferences or {},
         self_online=self_online,
     )
@@ -558,11 +577,12 @@ class TailscaleCLI:
             raise TailscaleError("tailscale status returned an unexpected value", kind="protocol")
         return payload
 
-    def ping(self, address: str) -> PingResult:
+    def ping(self, address: str, *, tunnel: bool = False) -> PingResult:
         # A relay response is success. By default ping exits nonzero if it
         # doesn't get a direct path, even if every packet was answered.
         target = str(ip_address(address))
-        result = self._run(["ping", "--c=3", "--timeout=2s", "--until-direct=false", target], timeout=12)
+        flags = ["--tsmp", "--c=2", "--timeout=3s"] if tunnel else ["--c=3", "--timeout=2s", "--until-direct=false"]
+        result = self._run(["ping", *flags, target], timeout=12)
         try:
             return parse_ping(result.stdout)
         except ValueError as exc:
@@ -592,6 +612,9 @@ class TailscaleCLI:
         try:
             status_payload = self._status()
             context = self._status_context(status_payload)
+            exit_status = status_payload.get("ExitNodeStatus")
+            exit_id = str(exit_status.get("ID") or "") if isinstance(exit_status, Mapping) else ""
+            pref_context = (*context, exit_id)
             now = time.monotonic()
             with self._metadata_lock:
                 metadata_epoch = self._metadata_epoch
@@ -622,7 +645,7 @@ class TailscaleCLI:
             preference_cache_fresh = (
                 preference_cache
                 and now - preference_cache[0] < self._metadata_ttl
-                and preference_cache[2] == context
+                and preference_cache[2] == pref_context
             )
             if preference_cache_fresh:
                 preferences = preference_cache[1]
@@ -635,7 +658,7 @@ class TailscaleCLI:
                             preferences = decoded
                             with self._metadata_lock:
                                 if self._metadata_epoch == metadata_epoch:
-                                    self._preferences_cache = (now, preferences, context)
+                                    self._preferences_cache = (now, preferences, pref_context)
                 except TailscaleError as exc:
                     control_error, control_error_kind = str(exc), exc.kind
                 except json.JSONDecodeError:
